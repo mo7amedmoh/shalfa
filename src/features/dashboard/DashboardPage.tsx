@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CalendarClock, ClipboardList, FileCheck2, UsersRound } from 'lucide-react';
+import { z } from 'zod';
 import type { PlanType } from '../../domain/types';
 import {
   defaultDashboardCardSettings,
@@ -14,7 +15,9 @@ import { useDisplayFormat } from '../../app/useDisplayFormat';
 import { usePermission, usePermissions } from '../../app/permissionContext';
 import { permissionKeys } from '../../domain/permissions';
 import { activePlanTypes } from '../../domain/planSections';
+import { ReportSummaryCard } from '../../components/ReportSummaryCard';
 import { loadDashboardCardSettings } from '../../lib/dashboardCards';
+import { supabase } from '../../lib/supabase';
 import { usePlanSections } from '../../lib/usePlanSections';
 import { InventoryShortageCard } from '../inventory/InventoryShortageCard';
 import { useDashboardData } from './useDashboardData';
@@ -27,6 +30,19 @@ const serviceLabels: Record<PlanType, string> = {
 };
 
 const serviceOrder: readonly PlanType[] = ['maintenance', 'cleaning', 'security_safety', 'elevators'];
+const reportKpiCardIds = [
+  'ticket-kpi-sla-warning',
+  'ticket-kpi-sla-breached',
+  'ticket-kpi-critical-open',
+  'ticket-kpi-resolution-hours',
+] as const satisfies readonly DashboardCardId[];
+const reportKpiSnapshotSchema = z.object({
+  sla_warning: z.number().int().nonnegative(),
+  sla_breached: z.number().int().nonnegative(),
+  critical_open: z.number().int().nonnegative(),
+  avg_resolution_hours: z.number().nonnegative(),
+});
+type ReportKpiSnapshot = z.infer<typeof reportKpiSnapshotSchema>;
 const visitCountForms: ArabicCountForms = { one: 'زيارة', two: 'زيارتين', few: 'زيارات', many: 'زيارة' };
 const schoolCountForms: ArabicCountForms = { one: 'مدرسة', two: 'مدرستين', few: 'مدارس', many: 'مدرسة' };
 const workingDayCountForms: ArabicCountForms = { one: 'يوم عمل', two: 'يومي عمل', few: 'أيام عمل', many: 'يوم عمل' };
@@ -94,6 +110,17 @@ function formatSyncDateTime(value: string): string {
   return `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)} ${value.slice(11, 16)}`;
 }
 
+async function loadLatestReportKpiSnapshot(): Promise<ReportKpiSnapshot | null> {
+  if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
+  const { data, error } = await supabase.from('report_kpi_snapshots')
+    .select('sla_warning,sla_breached,critical_open,avg_resolution_hours')
+    .order('uploaded_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? reportKpiSnapshotSchema.parse(data) : null;
+}
+
 export function DashboardPage({ profile = null }: { profile?: UserProfile | null }) {
   const { formatDate, formatDateTime, formatNumber } = useDisplayFormat();
   const canViewAudit = usePermission('audit.view');
@@ -124,6 +151,13 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
   const showCleanerShortage = showCard('action-cleaner-shortage');
   const showDeliverablesDue = showCard('action-deliverables-due');
   const showKpiPending = showCard('action-kpi-pending');
+  const showReportKpiCards = reportKpiCardIds.some(showCard);
+  const reportKpiSnapshot = useQuery({
+    queryKey: ['latest-report-kpi-snapshot'],
+    queryFn: loadLatestReportKpiSnapshot,
+    enabled: showReportKpiCards,
+    staleTime: 60_000,
+  });
   const showAnyAction = showLateVisits || showVisitsWithoutReport || showCleanerShortage
     || showDeliverablesDue || showKpiPending;
   useEffect(() => {
@@ -632,6 +666,24 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
         })}
         </div>
       </section>
+      )}
+
+      {showReportKpiCards && (
+        <section className="grid gap-3" aria-label="مؤشرات تحليل البلاغات">
+          <h2 className="text-lg font-bold text-brand-900">ملخص أداء البلاغات</h2>
+          {reportKpiSnapshot.isLoading ? <CardSkeleton />
+            : reportKpiSnapshot.error ? <CardError title="تعذر تحميل مؤشرات تحليل البلاغات" message={reportKpiSnapshot.error.message} />
+              : reportKpiSnapshot.data ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    {showCard('ticket-kpi-sla-warning') && <ReportSummaryCard label="تحذير SLA" value={formatNumber(reportKpiSnapshot.data.sla_warning)} tone="amber" />}
+                    {showCard('ticket-kpi-sla-breached') && <ReportSummaryCard label="تجاوزت المهلة" value={formatNumber(reportKpiSnapshot.data.sla_breached)} tone="red" />}
+                    {showCard('ticket-kpi-critical-open') && <ReportSummaryCard label="بلاغات حرجة مفتوحة" value={formatNumber(reportKpiSnapshot.data.critical_open)} tone="red" />}
+                    {showCard('ticket-kpi-resolution-hours') && <ReportSummaryCard label="متوسط زمن الحل (ساعة)" value={formatNumber(reportKpiSnapshot.data.avg_resolution_hours.toFixed(1))} tone="amber" />}
+                  </div>
+                </>
+              ) : <p className="text-sm text-slate-500">لم يتم رفع تحليل بعد</p>}
+        </section>
       )}
 
       {(showCard('supervisor-performance') || showCard('workforce-coverage')) && (

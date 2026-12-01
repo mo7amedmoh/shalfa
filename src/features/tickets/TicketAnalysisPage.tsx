@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, Download, FileSpreadsheet, Settings, X } from 'lucide-react';
 import { z } from 'zod';
 import { useDisplayFormat } from '../../app/useDisplayFormat';
+import { ReportSummaryCard } from '../../components/ReportSummaryCard';
 import {
   analyzeTickets,
   attachSchoolSupervisors,
@@ -16,6 +17,7 @@ import {
   type TicketSlaTrendPoint,
   type TicketSchoolSupervisorSource,
 } from '../../domain/ticketAnalysis';
+import { ticketKpiSnapshotFromAnalysis } from '../../domain/ticketKpiSnapshot';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { supabase } from '../../lib/supabase';
 import { exportReportPdf } from '../../lib/reportPdf';
@@ -135,6 +137,7 @@ async function analyzeSpreadsheets(
 
 export function TicketAnalysisPage() {
   const { formatDate, formatDateTime, formatNumber } = useDisplayFormat();
+  const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
   const reportElement = useRef<HTMLDivElement>(null);
   const schoolSourcesQuery = useQuery({
@@ -150,6 +153,7 @@ export function TicketAnalysisPage() {
   const [customizing, setCustomizing] = useState(false);
   const [isSavingLayout, setIsSavingLayout] = useState(false);
   const [error, setError] = useState('');
+  const [snapshotMessage, setSnapshotMessage] = useState<{ text: string; isError: boolean } | null>(null);
   const [pdfError, setPdfError] = useState('');
   const [layoutError, setLayoutError] = useState('');
 
@@ -185,16 +189,39 @@ export function TicketAnalysisPage() {
 
   async function onFilesSelected(files: readonly File[]) {
     setError('');
+    setSnapshotMessage(null);
     setPdfError('');
     setReport(null);
     setIsAnalyzing(true);
     try {
-      setReport(await analyzeSpreadsheets(
+      const nextReport = await analyzeSpreadsheets(
         files,
         schoolSourcesQuery.data?.schools ?? [],
         Boolean(schoolSourcesQuery.error),
         schoolSourcesQuery.data?.useSheetFallback ?? true,
-      ));
+      );
+      setReport(nextReport);
+      const snapshot = ticketKpiSnapshotFromAnalysis(nextReport.analysis);
+      if (!snapshot) {
+        setSnapshotMessage({
+          text: 'لم تُحدّث مؤشرات لوحة التحكم: لا تتوفر قيم رقمية صحيحة وغير سالبة للمؤشرات الأربعة.',
+          isError: false,
+        });
+      } else {
+        try {
+          if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
+          const { error: saveError } = await supabase.from('report_kpi_snapshots').insert(snapshot);
+          if (saveError) throw saveError;
+          await queryClient.invalidateQueries({ queryKey: ['latest-report-kpi-snapshot'] });
+          setSnapshotMessage({ text: 'تم تحديث مؤشرات لوحة التحكم', isError: false });
+        } catch (saveError) {
+          console.error('Ticket analysis KPI snapshot save failed', saveError);
+          setSnapshotMessage({
+            text: `اكتمل التحليل، لكن تعذر حفظ مؤشرات لوحة التحكم: ${saveError instanceof Error ? saveError.message : String(saveError)}`,
+            isError: true,
+          });
+        }
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'تعذر تحليل ملف البلاغات.');
     } finally {
@@ -308,13 +335,14 @@ export function TicketAnalysisPage() {
               </button>
           </div>
         )}
-        {(schoolSourcesQuery.isLoading || schoolSourcesQuery.error || (layoutError && !customizing) || isAnalyzing || error || pdfError) && (
+        {(schoolSourcesQuery.isLoading || schoolSourcesQuery.error || (layoutError && !customizing) || isAnalyzing || error || snapshotMessage || pdfError) && (
           <div className={`grid min-w-0 gap-2 border-t border-slate-100 pt-3 ${report ? 'sm:col-span-2' : ''}`}>
             {schoolSourcesQuery.isLoading && <p role="status" className="text-sm text-brand-800">جارٍ تحميل بيانات المباني لمطابقة المشرفين…</p>}
             {schoolSourcesQuery.error && <p role="alert" className="text-sm text-amber-800">تعذر تحميل المشرفين من قاعدة بيانات المباني؛ سيُستخدم عمود المشرف في الملف إن وُجد.</p>}
             {layoutError && !customizing && <p role="alert" className="text-sm text-amber-800">{layoutError}</p>}
             {isAnalyzing && <p role="status" className="text-sm text-brand-800">جارٍ تحليل الملفات…</p>}
             {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+            {snapshotMessage && <p role={snapshotMessage.isError ? 'alert' : 'status'} className={`rounded-lg p-3 text-sm ${snapshotMessage.isError ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'}`}>{snapshotMessage.text}</p>}
             {pdfError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{pdfError}</p>}
           </div>
         )}
@@ -404,18 +432,18 @@ function TicketReport({
     summary: (
       <>
         <div className="report-summary-grid mb-3">
-          <SummaryCard label="إجمالي البلاغات" value={formatNumber(analysis.total)} />
-          <SummaryCard label="تم حلها / إغلاقها" value={formatNumber(analysis.resolved)} tone="green" />
-          <SummaryCard label="البلاغات المفتوحة" value={formatNumber(analysis.open)} tone="amber" />
-          <SummaryCard label="البلاغات الملغاة" value={formatNumber(analysis.cancelled)} tone="red" />
-          <SummaryCard label="البلاغات الحرجة" value={formatNumber(analysis.critical)} tone="red" />
+          <ReportSummaryCard label="إجمالي البلاغات" value={formatNumber(analysis.total)} />
+          <ReportSummaryCard label="تم حلها / إغلاقها" value={formatNumber(analysis.resolved)} tone="green" />
+          <ReportSummaryCard label="البلاغات المفتوحة" value={formatNumber(analysis.open)} tone="amber" />
+          <ReportSummaryCard label="البلاغات الملغاة" value={formatNumber(analysis.cancelled)} tone="red" />
+          <ReportSummaryCard label="البلاغات الحرجة" value={formatNumber(analysis.critical)} tone="red" />
         </div>
         <div className="report-summary-grid mb-3">
-          <SummaryCard label="ضمن المهلة" value={formatNumber(analysis.sla.within)} tone="green" />
-          <SummaryCard label="تحذير SLA" value={formatNumber(analysis.sla.warning)} tone="amber" />
-          <SummaryCard label="تجاوزت المهلة" value={formatNumber(analysis.sla.breached)} tone="red" />
-          <SummaryCard label="بلاغات حرجة مفتوحة" value={formatNumber(analysis.criticalOpen)} tone="red" />
-          <SummaryCard
+          <ReportSummaryCard label="ضمن المهلة" value={formatNumber(analysis.sla.within)} tone="green" />
+          <ReportSummaryCard label="تحذير SLA" value={formatNumber(analysis.sla.warning)} tone="amber" />
+          <ReportSummaryCard label="تجاوزت المهلة" value={formatNumber(analysis.sla.breached)} tone="red" />
+          <ReportSummaryCard label="بلاغات حرجة مفتوحة" value={formatNumber(analysis.criticalOpen)} tone="red" />
+          <ReportSummaryCard
             label="متوسط زمن الحل (ساعة)"
             value={analysis.averageResolutionHours === null ? '—' : formatNumber(analysis.averageResolutionHours.toFixed(1))}
             tone="amber"
@@ -577,11 +605,11 @@ function TicketReport({
           يُعد البلاغ متكررًا عند اجتماع المدرسة نفسها والفئة نفسها (الطبقة الثالثة) في بلاغين أو أكثر.
         </p>
         <div className="report-summary-grid">
-          <SummaryCard label="مدارس بها تكرار" value={formatNumber(analysis.repeats.schools)} />
-          <SummaryCard label="مجموعات متكررة" value={formatNumber(analysis.repeats.groups)} tone="amber" />
-          <SummaryCard label="بلاغات ضمن التكرار" value={formatNumber(analysis.repeats.tickets)} tone="red" />
-          <SummaryCard label="بلاغات إضافية مكررة" value={formatNumber(analysis.repeats.additionalTickets)} />
-          <SummaryCard label="المفتوحة ضمن التكرار" value={formatNumber(analysis.repeats.openTickets)} tone="amber" />
+          <ReportSummaryCard label="مدارس بها تكرار" value={formatNumber(analysis.repeats.schools)} />
+          <ReportSummaryCard label="مجموعات متكررة" value={formatNumber(analysis.repeats.groups)} tone="amber" />
+          <ReportSummaryCard label="بلاغات ضمن التكرار" value={formatNumber(analysis.repeats.tickets)} tone="red" />
+          <ReportSummaryCard label="بلاغات إضافية مكررة" value={formatNumber(analysis.repeats.additionalTickets)} />
+          <ReportSummaryCard label="المفتوحة ضمن التكرار" value={formatNumber(analysis.repeats.openTickets)} tone="amber" />
         </div>
         {analysis.repeats.top.length > 0 ? (
           <div className="mt-5 table-scroll">
@@ -790,10 +818,6 @@ function TicketReportCustomization({
       </aside>
     </div>
   );
-}
-
-function SummaryCard({ label, value, tone = '' }: { label: string; value: string; tone?: string }) {
-  return <div className={`report-summary-card ${tone}`}><span>{label}</span><b>{value}</b></div>;
 }
 
 function MiniMetric({ label, value, tone = 'text-slate-800' }: { label: string; value: string; tone?: string }) {

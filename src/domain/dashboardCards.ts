@@ -5,6 +5,10 @@ export const dashboardCardOptions = [
   { id: 'inventory-shortage', label: 'نواقص المستودع', permissionHint: 'صلاحية عرض المخزون' },
   { id: 'report-follower', label: 'التحديث الجماعي والزيارات المتأخرة', permissionHint: 'صلاحية تسجيل الزيارة والتقرير دون صلاحيات تعديل الخطط' },
   { id: 'plan-summary', label: 'ملخص أداء الخطة', permissionHint: 'صلاحية عرض الخطط' },
+  { id: 'ticket-kpi-sla-warning', label: 'تحذير SLA للبلاغات', permissionHint: 'صلاحية عرض الخطط' },
+  { id: 'ticket-kpi-sla-breached', label: 'بلاغات تجاوزت مهلة SLA', permissionHint: 'صلاحية عرض الخطط' },
+  { id: 'ticket-kpi-critical-open', label: 'بلاغات حرجة مفتوحة', permissionHint: 'صلاحية عرض الخطط' },
+  { id: 'ticket-kpi-resolution-hours', label: 'متوسط زمن حل البلاغات', permissionHint: 'صلاحية عرض الخطط' },
   { id: 'action-late-visits', label: 'زيارات فاتها موعدها', permissionHint: 'صلاحية إدارة الخطط' },
   { id: 'action-visit-no-report', label: 'زيارات تمت دون تقرير', permissionHint: 'صلاحية إدارة الخطط' },
   { id: 'action-cleaner-shortage', label: 'عجز عمالة النظافة', permissionHint: 'صلاحية إدارة الخطط وإسناد العاملين' },
@@ -56,6 +60,11 @@ export function isDashboardCardVisible(
     case 'plan-summary':
     case 'service-progress':
       return access.plans && !access.reportFollowerView;
+    case 'ticket-kpi-sla-warning':
+    case 'ticket-kpi-sla-breached':
+    case 'ticket-kpi-critical-open':
+    case 'ticket-kpi-resolution-hours':
+      return permissions.has('plans.view');
     case 'action-late-visits':
     case 'action-visit-no-report':
       return access.actions;

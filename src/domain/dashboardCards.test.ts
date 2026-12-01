@@ -34,4 +34,21 @@ describe('dashboard card customization', () => {
     expect(isDashboardCardVisible('action-late-visits', settings, access, permissions)).toBe(false);
     expect(isDashboardCardVisible('plan-summary', settings, access, permissions)).toBe(true);
   });
+
+  it('registers report KPI snapshot cards and respects each card visibility setting', () => {
+    const ids = [
+      'ticket-kpi-sla-warning',
+      'ticket-kpi-sla-breached',
+      'ticket-kpi-critical-open',
+      'ticket-kpi-resolution-hours',
+    ] as const;
+    const permissions = new Set<PermissionKey>(['plans.view']);
+    const access = dashboardAccessForPermissions(permissions);
+
+    for (const id of ids) {
+      expect(normalizeDashboardCardSettings({ hiddenIds: [id] }).hiddenIds).toEqual([id]);
+      expect(isDashboardCardVisible(id, defaultDashboardCardSettings, access, permissions)).toBe(true);
+      expect(isDashboardCardVisible(id, { hiddenIds: [id] }, access, permissions)).toBe(false);
+    }
+  });
 });

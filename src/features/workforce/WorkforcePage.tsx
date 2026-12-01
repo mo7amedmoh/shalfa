@@ -236,20 +236,16 @@ async function loadRatings(): Promise<Map<string, number | null>> {
 
 async function loadResidenceQuality() {
   if (!supabase) return analyzeResidenceNumbers([]);
-  const [employeesResult, cleanerAssignmentsResult, gatekeepersResult] = await Promise.all([
-    supabase.from('employees').select('id,full_name,employee_number:employee_no').order('full_name'),
-    supabase.from('cleaner_assignments').select('employee_id,school:schools(id,name)'),
+  const [employeesResult, gatekeepersResult] = await Promise.all([
+    supabase.from('employees').select('id,full_name,employee_number:employee_no').neq('category', 'cleaner').order('full_name'),
     supabase.from('gatekeepers').select('employee_id,school:schools(id,name)'),
   ]);
-  for (const result of [employeesResult, cleanerAssignmentsResult, gatekeepersResult]) {
+  for (const result of [employeesResult, gatekeepersResult]) {
     if (result.error) throw result.error;
   }
   const employees = z.array(residenceEmployeeSchema).parse(employeesResult.data);
   const schoolNames = new Map<string, Map<string, string>>();
-  const assignments = [
-    ...z.array(residenceAssignmentSchema).parse(cleanerAssignmentsResult.data),
-    ...z.array(residenceAssignmentSchema).parse(gatekeepersResult.data),
-  ];
+  const assignments = z.array(residenceAssignmentSchema).parse(gatekeepersResult.data);
   for (const assignment of assignments) {
     if (!assignment.employee_id || !assignment.school) continue;
     const employeeSchools = schoolNames.get(assignment.employee_id) ?? new Map<string, string>();
@@ -1386,8 +1382,8 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
       {isPrivileged && <section className="card grid min-w-0 gap-4 p-4 sm:p-5" aria-labelledby="residence-quality-title">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <h3 id="residence-quality-title" className="font-bold">جودة أرقام الإقامة والوثائق</h3>
-            <p className="mt-1 text-xs leading-5 text-slate-500">الأرقام الظاهرة تُقرأ عبر الإجراء الآمن المسجل في سجل التدقيق. تُحدّث القائمة تلقائياً كل 30 ثانية.</p>
+            <h3 id="residence-quality-title" className="font-bold">جودة أرقام الإقامة والوثائق للقوى العاملة</h3>
+            <p className="mt-1 text-xs leading-5 text-slate-500">لا يشمل هذا التقرير عمال النظافة؛ تُقرأ الأرقام عبر الإجراء الآمن المسجل في سجل التدقيق، وتُحدّث القائمة تلقائياً كل 30 ثانية.</p>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
             <button type="button" onClick={() => void residenceQuality.refetch()} disabled={residenceQuality.isFetching} className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50">

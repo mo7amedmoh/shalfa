@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Eye, EyeOff, ImagePlus, Plus, Trash2, X } from 'lucide-react';
+import { Eye, EyeOff, ImagePlus, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { z } from 'zod';
 import { exportBrandedXlsx } from '../../lib/brandedXlsx';
 import { revealResidenceNumbers } from '../../lib/residence';
@@ -9,7 +9,7 @@ import { eligibleSchoolIds, type PlanEligibilityConfig } from '../../domain/plan
 import { calculateStaffing, DEFAULT_STAFFING_RULES, hasSizeCorrectionMismatch, mergeStaffingRules, normalizeSchoolSize, parseClassCount, SCHOOL_SIZE_LABELS, SCHOOL_SIZES, type SchoolSize, type StaffingResult, type StaffingRuleTable } from '../../domain/staffing';
 import type { UserProfile } from '../../lib/auth';
 import { useDisplayFormat } from '../../app/useDisplayFormat';
-import { supabase } from '../../lib/supabase';
+import { fetchAllPages, supabase } from '../../lib/supabase';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { loadSchoolSizeCorrections } from '../../lib/schoolSizeCorrections';
 import { preferencesContext } from '../../app/preferencesContext';
@@ -19,6 +19,54 @@ import { Link } from 'react-router-dom';
 import { paginateRows, TABLE_PAGE_SIZE } from '../../lib/pagination';
 import { TablePagination } from '../../components/TablePagination';
 import { usePermission } from '../../app/permissionContext';
+import { analyzeResidenceNumbers, type ResidenceEmployee } from '../../domain/workforce';
+
+const cleanerQualityEmployeeSchema = z.object({
+  id: z.string().uuid(),
+  full_name: z.string(),
+  employee_number: z.string().nullable(),
+});
+const cleanerQualityAssignmentSchema = z.object({
+  employee_id: z.string().uuid().nullable(),
+  school: z.object({ id: z.string().uuid(), name: z.string() }).nullable(),
+});
+
+async function loadCleanerResidenceQuality() {
+  if (!supabase) return { totalEmployees: 0, ...analyzeResidenceNumbers([]) };
+  const [employeeRows, assignmentRows] = await Promise.all([
+    fetchAllPages((from, to) => supabase!.from('employees')
+      .select('id,full_name,employee_number:employee_no')
+      .eq('category', 'cleaner')
+      .order('full_name')
+      .range(from, to)),
+    fetchAllPages((from, to) => supabase!.from('cleaner_assignments')
+      .select('employee_id,school:schools(id,name)')
+      .range(from, to)),
+  ]);
+  const employees = z.array(cleanerQualityEmployeeSchema).parse(employeeRows);
+  const assignments = z.array(cleanerQualityAssignmentSchema).parse(assignmentRows);
+  const schoolsByEmployeeId = new Map<string, Map<string, string>>();
+  for (const assignment of assignments) {
+    if (!assignment.employee_id || !assignment.school) continue;
+    const schools = schoolsByEmployeeId.get(assignment.employee_id) ?? new Map<string, string>();
+    schools.set(assignment.school.id, assignment.school.name);
+    schoolsByEmployeeId.set(assignment.employee_id, schools);
+  }
+  const residenceNumbers = await revealResidenceNumbers('employees', employees.map(({ id }) => id));
+  const records: ResidenceEmployee[] = employees.map((employee) => ({
+    id: employee.id,
+    fullName: employee.full_name,
+    employeeNumber: employee.employee_number,
+    residenceNumber: residenceNumbers.get(employee.id) ?? null,
+    schools: [...(schoolsByEmployeeId.get(employee.id) ?? new Map<string, string>())]
+      .map(([id, name]) => ({ id, name }))
+      .sort((left, right) => left.name.localeCompare(right.name, 'ar')),
+  }));
+  return {
+    totalEmployees: records.length,
+    ...analyzeResidenceNumbers(records),
+  };
+}
 
 const configSchema = z.object({
   buildingTypeHeader: z.string(),
@@ -163,6 +211,8 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
   const [viewMode, setViewMode] = useState(preferences.cleaner_placement_view);
   const [balanceFilter, setBalanceFilter] = useState<'all' | 'shortage' | 'surplus'>(shortageOnly ? 'shortage' : 'all');
   const [search, setSearch] = useState('');
+  const [qualityIssuePage, setQualityIssuePage] = useState(1);
+  const [qualitySharedPage, setQualitySharedPage] = useState(1);
   const [correctionMismatchOnly, setCorrectionMismatchOnly] = useState(false);
   const [tablePage, setTablePage] = useState(1);
   const [newCleaner, setNewCleaner] = useState({ fullName: '', residenceNo: '' });
@@ -188,6 +238,23 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
     queryFn: () => loadPlacementData(canViewIdImage, canManageEmployeeProfile),
     enabled: Boolean(profile),
   });
+  const cleanerResidenceQuality = useQuery({
+    queryKey: ['cleaner-residence-quality'],
+    queryFn: loadCleanerResidenceQuality,
+    enabled: Boolean(profile && canManageEmployeeProfile && canRevealResidence),
+    refetchInterval: 30_000,
+  });
+  const cleanerQualityIssues = cleanerResidenceQuality.data?.issues ?? [];
+  const cleanerSharedResidenceRecords = cleanerResidenceQuality.data?.shared ?? [];
+  const pagedCleanerQualityIssues = paginateRows(cleanerQualityIssues, qualityIssuePage);
+  const pagedCleanerSharedRecords = paginateRows(cleanerSharedResidenceRecords, qualitySharedPage);
+  const cleanerQualityAffectedIds = new Set([
+    ...cleanerQualityIssues.map(({ id }) => id),
+    ...cleanerSharedResidenceRecords.flatMap(({ employees }) => employees.map(({ id }) => id)),
+  ]);
+  const cleanerQualityRate = cleanerResidenceQuality.data?.totalEmployees
+    ? Math.round((1 - cleanerQualityAffectedIds.size / cleanerResidenceQuality.data.totalEmployees) * 100)
+    : 0;
   const selectedEmployee = data.data?.employees.find((employee) => employee.id === selectedEmployeeId) ?? null;
   const selectedEmployeeAssignment = data.data?.assignments.find((assignment) => assignment.employee_id === selectedEmployeeId) ?? null;
   const selectedEmployeeSchool = selectedEmployeeAssignment
@@ -235,13 +302,19 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
   const surplusSchoolCount = summaries.filter((row) => row.staffing.surplus > 0).length;
   const filtered = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    return summaries.filter(({ school, neighborhood, staffing, correctionMismatch }) =>
+    return summaries.filter(({ school, staffing, correctionMismatch }) => {
+      const cleanerNames = data.data?.assignments
+        .filter((assignment) => assignment.school_id === school.id)
+        .map((assignment) => assignment.employee?.full_name ?? '')
+        .join(' ') ?? '';
+      return (
       (balanceFilter !== 'shortage' || staffing.shortage > 0)
       && (balanceFilter !== 'surplus' || staffing.surplus > 0)
       && (!correctionMismatchOnly || correctionMismatch)
-      && `${school.school_name} ${school.ministry_number} ${neighborhood}`.toLocaleLowerCase().includes(query),
-    );
-  }, [summaries, search, balanceFilter, correctionMismatchOnly]);
+      && `${school.school_name} ${school.ministry_number} ${cleanerNames}`.toLocaleLowerCase().includes(query)
+      );
+    });
+  }, [summaries, search, balanceFilter, correctionMismatchOnly, data.data?.assignments]);
   useEffect(() => {
     setBalanceFilter(shortageOnly ? 'shortage' : 'all');
   }, [shortageOnly]);
@@ -322,6 +395,7 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
       setNewCleaner({ fullName: '', residenceNo: '' });
       await Promise.all([
         client.invalidateQueries({ queryKey: ['cleaner-placement-data'] }),
+        client.invalidateQueries({ queryKey: ['cleaner-residence-quality'] }),
         client.invalidateQueries({ queryKey: ['employees'] }),
       ]);
     },
@@ -336,7 +410,10 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
     },
     onSuccess: async () => {
       setMessage('تم حذف التعيين.');
-      await client.invalidateQueries({ queryKey: ['cleaner-placement-data'] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['cleaner-placement-data'] }),
+        client.invalidateQueries({ queryKey: ['cleaner-residence-quality'] }),
+      ]);
     },
     onError: (error: Error) => setMessage(`تعذر حذف التعيين: ${error.message}`),
   });
@@ -552,6 +629,54 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
     }
   }
 
+  async function exportCleanerResidenceQuality() {
+    const report = cleanerResidenceQuality.data;
+    if (!report) {
+      setMessage('لا توجد بيانات جودة أرقام إقامة عمال النظافة للتصدير.');
+      return;
+    }
+    try {
+      const protectCell = (value: string | null) => {
+        const text = value ?? '';
+        return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+      };
+      const issueRows = report.issues.map((employee) => [
+        employee.issue === 'missing'
+          ? 'رقم غير مسجل'
+          : employee.issue === 'passport-like'
+            ? 'رقم شبيه بجواز السفر'
+            : 'رقم ليس من 10 خانات',
+        protectCell(employee.fullName),
+        protectCell(employee.employeeNumber),
+        protectCell(employee.residenceNumber),
+        protectCell(employee.schools.map(({ name }) => name).join('، ')),
+      ]);
+      const sharedRows = report.shared.flatMap(({ residenceNumber, employees }) => employees.map((employee) => [
+        protectCell(residenceNumber),
+        protectCell(employee.fullName),
+        protectCell(employee.employeeNumber),
+        protectCell(employee.schools.map(({ name }) => name).join('، ')),
+      ]));
+      await exportBrandedXlsx('جودة-إقامة-عمال-النظافة.xlsx', [
+        {
+          name: 'أرقام تحتاج مراجعة',
+          title: 'جودة أرقام إقامة عمال النظافة',
+          columns: ['نوع التنبيه', 'اسم العامل', 'الرقم الوظيفي', 'رقم الإقامة/الوثيقة', 'المدارس المسندة'],
+          rows: issueRows,
+        },
+        {
+          name: 'أرقام مشتركة',
+          title: 'أرقام إقامة مشتركة لعمال النظافة',
+          columns: ['رقم الإقامة/الوثيقة', 'اسم العامل', 'الرقم الوظيفي', 'المدارس المسندة'],
+          rows: sharedRows,
+        },
+      ]);
+      setMessage('تم تصدير تقرير جودة أرقام إقامة عمال النظافة.');
+    } catch (error) {
+      setMessage(`تعذر تصدير تقرير جودة أرقام إقامة عمال النظافة: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   function requestCorrectionRemoval(schoolId: string) {
     if (!window.confirm('هل تريد إلغاء التصحيح اليدوي للحجم؟ سيعود الحجم إلى مؤشر الشيت أو مرجع عدد الفصول.')) return;
     saveCorrection.mutate({ schoolId, correctedSize: null });
@@ -607,9 +732,9 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
         </article>
       </section>}
       <section className="card grid min-w-0 gap-4 p-5">
-        <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
-          <label className="min-w-60 flex-1 text-sm font-semibold">
-            {viewMode === 'placement' ? 'بحث باسم المدرسة أو الرقم الوزاري أو الحي' : 'بحث باسم العامل أو المدرسة أو الرقم الوزاري'}
+        <div className="grid min-w-0 gap-3">
+          <label className="block w-full text-sm font-semibold">
+            بحث باسم المدرسة أو الرقم الوزاري أو اسم العامل
             <input value={search} onChange={(event) => { setSearch(event.target.value); setTablePage(1); }} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
           </label>
           <div className="flex min-w-0 flex-wrap gap-2">
@@ -674,7 +799,7 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
                     <td data-label="الرقم الوزاري"><span dir="ltr">{school.ministry_number}</span></td>
                     <td data-label="اسم المدرسة" className="cleaner-placement-school-name">
                       <span className="font-semibold">{school.school_name}</span>
-                      {staffing.sizeDiffersFromClassCount && <span className="mt-1 inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-900">الحجم يختلف عن عدد الفصول</span>}
+                      {staffing.sizeDiffersFromClassCount && <span className="mt-1 block w-fit rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-900">الحجم يختلف عن عدد الفصول</span>}
                       {(canCorrectSchoolSize || canManageStaffingRules) && <details className="mt-2">
                         <summary className="cursor-pointer text-xs font-semibold text-brand-800">إعدادات المدرسة</summary>
                         {canCorrectSchoolSize && <div className="mt-2 flex flex-wrap items-end gap-2">
@@ -801,6 +926,73 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
         <TotalsTable title="الملخص حسب حجم المدرسة" rows={groupedBySize} formatNumber={formatNumber} />
         <TotalsTable title="الملخص حسب الحي" rows={groupedByNeighborhood} formatNumber={formatNumber} />
       </section>}
+      {canManageEmployeeProfile && canRevealResidence && <details className="card min-w-0 overflow-hidden">
+        <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-5 py-4 font-bold text-brand-900">
+          <span>تحليل جودة أرقام الإقامة والوثائق لعمال النظافة</span>
+          {cleanerResidenceQuality.data && <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-800">
+            {formatNumber(cleanerResidenceQuality.data.totalEmployees)} عامل
+          </span>}
+        </summary>
+        <div className="grid min-w-0 gap-4 border-t border-slate-100 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm leading-6 text-slate-600">ملخص سلامة أرقام الإقامة، الأرقام غير المسجلة أو غير القياسية، والأرقام المشتركة بين العمال.</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => void cleanerResidenceQuality.refetch()} disabled={cleanerResidenceQuality.isFetching} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50">
+                <RefreshCw size={15} className={cleanerResidenceQuality.isFetching ? 'animate-spin' : ''} />
+                {cleanerResidenceQuality.isFetching ? 'جارٍ التحديث…' : 'تحديث'}
+              </button>
+              <button type="button" onClick={() => void exportCleanerResidenceQuality()} disabled={!cleanerResidenceQuality.data} className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50">تصدير Excel</button>
+            </div>
+          </div>
+          {cleanerResidenceQuality.error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">تعذر تحميل بيانات الجودة: {cleanerResidenceQuality.error.message}</p>}
+          {cleanerResidenceQuality.isLoading ? <p role="status">جارٍ فحص أرقام إقامة عمال النظافة…</p> : cleanerResidenceQuality.data && <>
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <Metric label="إجمالي عمال النظافة" value={cleanerResidenceQuality.data.totalEmployees} formatNumber={formatNumber} />
+              <Metric label="نسبة السجلات السليمة" value={cleanerQualityRate} formatNumber={(value) => `${formatNumber(value)}٪`} />
+              <Metric label="أرقام تحتاج مراجعة" value={cleanerQualityIssues.length} formatNumber={formatNumber} />
+              <Metric label="مجموعات الأرقام المشتركة" value={cleanerSharedResidenceRecords.length} formatNumber={formatNumber} />
+            </div>
+            {cleanerQualityIssues.length > 0 && <details className="rounded-xl border border-amber-200">
+              <summary className="cursor-pointer rounded-xl bg-amber-50 px-4 py-3 text-sm font-bold text-amber-950">
+                تفاصيل الأرقام التي تحتاج مراجعة · {formatNumber(cleanerQualityIssues.length)}
+              </summary>
+              <div className="grid min-w-0 gap-3 p-3">
+                <div className="table-scroll cleaner-placement-table-scroll" role="region" aria-label="أرقام إقامة عمال النظافة التي تحتاج مراجعة" tabIndex={0}>
+                  <table className="cleaner-placement-table cleaner-quality-table">
+                    <thead><tr><th scope="col">التنبيه</th><th scope="col">اسم العامل</th><th scope="col">الرقم الوظيفي</th><th scope="col">رقم الإقامة/الوثيقة</th><th scope="col">المدارس المسندة</th></tr></thead>
+                    <tbody>{pagedCleanerQualityIssues.rows.map((employee) => <tr key={employee.id}>
+                      <td data-label="التنبيه">{employee.issue === 'missing' ? 'غير مسجل' : employee.issue === 'passport-like' ? 'شبيه بجواز سفر' : 'ليس 10 خانات'}</td>
+                      <td data-label="اسم العامل">{employee.fullName}</td>
+                      <td data-label="الرقم الوظيفي">{employee.employeeNumber ?? '—'}</td>
+                      <td data-label="رقم الإقامة/الوثيقة"><span dir="ltr" className="font-mono">{employee.residenceNumber ?? '—'}</span></td>
+                      <td data-label="المدارس المسندة">{employee.schools.map(({ name }) => name).join('، ') || '—'}</td>
+                    </tr>)}</tbody>
+                  </table>
+                </div>
+                <TablePagination label="تفاصيل أرقام الإقامة التي تحتاج مراجعة" totalRows={cleanerQualityIssues.length} pageSize={TABLE_PAGE_SIZE} currentPage={pagedCleanerQualityIssues.currentPage} pageCount={pagedCleanerQualityIssues.pageCount} onPageChange={setQualityIssuePage} formatNumber={formatNumber} />
+              </div>
+            </details>}
+            {cleanerSharedResidenceRecords.length > 0 && <details className="rounded-xl border border-rose-200">
+              <summary className="cursor-pointer rounded-xl bg-rose-50 px-4 py-3 text-sm font-bold text-rose-950">
+                تفاصيل الأرقام المشتركة بين العمال · {formatNumber(cleanerSharedResidenceRecords.length)}
+              </summary>
+              <div className="grid min-w-0 gap-3 p-3">
+                <div className="table-scroll cleaner-placement-table-scroll" role="region" aria-label="أرقام الإقامة المشتركة لعمال النظافة" tabIndex={0}>
+                  <table className="cleaner-placement-table cleaner-quality-shared-table">
+                    <thead><tr><th scope="col">رقم الإقامة/الوثيقة</th><th scope="col">العمال والمدارس المسندة</th></tr></thead>
+                    <tbody>{pagedCleanerSharedRecords.rows.map(({ residenceNumber, employees }) => <tr key={residenceNumber}>
+                      <td data-label="رقم الإقامة/الوثيقة"><span dir="ltr" className="font-mono">{residenceNumber}</span></td>
+                      <td data-label="العمال والمدارس المسندة">{employees.map((employee) => `${employee.fullName} (${employee.schools.map(({ name }) => name).join('، ') || 'دون مدرسة مسندة'})`).join('؛ ')}</td>
+                    </tr>)}</tbody>
+                  </table>
+                </div>
+                <TablePagination label="تفاصيل أرقام الإقامة المشتركة" totalRows={cleanerSharedResidenceRecords.length} pageSize={TABLE_PAGE_SIZE} currentPage={pagedCleanerSharedRecords.currentPage} pageCount={pagedCleanerSharedRecords.pageCount} onPageChange={setQualitySharedPage} formatNumber={formatNumber} />
+              </div>
+            </details>}
+            {!cleanerQualityIssues.length && !cleanerSharedResidenceRecords.length && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">لا توجد مشكلات في أرقام إقامة عمال النظافة أو وثائقهم.</p>}
+          </>}
+        </div>
+      </details>}
     </div>
   );
 }

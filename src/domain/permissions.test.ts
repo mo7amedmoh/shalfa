@@ -270,12 +270,8 @@ describe('permission catalog and legacy role visibility', () => {
     expect(generalLinks.map(({ path }) => path)).toContain('/general-plans/water_supply');
   });
 
-  it('exposes the read-only plan visibility page to all users who can view plans', () => {
-    const entry = adminNavigation.find((item) => item.path === '/settings/plans');
-    expect(entry?.permission).toBe('plans.view');
-    const requiredPermission = entry?.permission;
-    const visibleRoles = roles.filter((role) => requiredPermission !== undefined && rolePermissions[role].has(requiredPermission));
-    expect(visibleRoles).toEqual(roles);
+  it('keeps plan visibility out of the sidebar navigation', () => {
+    expect(adminNavigation.some((item) => item.path === '/settings/plans')).toBe(false);
   });
 
   it('keeps the same menus, routes, settings cards, dashboard cards and action buttons for every role', () => {

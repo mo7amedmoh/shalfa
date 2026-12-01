@@ -109,6 +109,5 @@ export function filterNavigation(
 
 export const adminNavigation: NavigationEntry[] = [
   { label: 'الإعدادات', path: '/admin/settings', icon: Settings2, permission: 'settings.view' },
-  { label: 'الخطط الظاهرة', path: '/settings/plans', icon: ClipboardCheck, permission: 'plans.view' },
   { label: 'سجل التدقيق', path: '/admin/audit', icon: FileText, permission: 'audit.view' },
 ];

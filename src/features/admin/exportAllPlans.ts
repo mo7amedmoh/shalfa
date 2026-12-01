@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { supabase } from '../../lib/supabase';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
 import { resolvePlanSupervisor } from '../../domain/schoolSupervisors';
+import { isPlanTypeSectionActive } from '../../domain/planSections';
+import { loadPlanSections } from '../../lib/activePlanIds';
 import {
   buildPlanSummary,
   matchCustomPlanCategory,
@@ -162,7 +164,7 @@ async function loadLogoBase64(): Promise<string> {
 export async function exportAllPlans(): Promise<ExportCounts> {
   if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
   const client = supabase;
-  const [monthlyPlans, generalPlans, customTypes, customPlans] = await Promise.all([
+  const [monthlyPlans, generalPlans, customTypes, customPlans, planSections] = await Promise.all([
     fetchAllPages(async (from, to) => {
       const { data, error } = await client.from('monthly_plans')
         .select('id,plan_type,month,is_active')
@@ -195,6 +197,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
       if (error) throw error;
       return z.array(customPlanSchema).parse(data);
     }),
+    loadPlanSections(),
   ]);
 
   const [monthlyRows, generalRows, customRows] = await Promise.all([
@@ -228,7 +231,15 @@ export async function exportAllPlans(): Promise<ExportCounts> {
   const generalPlanById = new Map(generalPlans.map((plan) => [plan.id, plan]));
   const customPlanById = new Map(customPlans.map((plan) => [plan.id, plan]));
   const customTypeById = new Map(customTypes.map((type) => [type.id, type]));
-  const allRows = [...monthlyRows, ...generalRows, ...customRows];
+  const visibleMonthlyRows = monthlyRows.filter((row) => {
+    const plan = monthlyPlanById.get(row.plan_id);
+    return !plan || (plan.is_active && isPlanTypeSectionActive('monthly', plan.plan_type, planSections));
+  });
+  const visibleGeneralRows = generalRows.filter((row) => {
+    const plan = generalPlanById.get(row.plan_id);
+    return !plan || (plan.is_active && isPlanTypeSectionActive('general', plan.plan_type, planSections));
+  });
+  const allRows = [...visibleMonthlyRows, ...visibleGeneralRows, ...customRows];
   const schoolIds = [...new Set(allRows.flatMap((row) => row.school_id ? [row.school_id] : []))];
   const supervisorIds = [...new Set(allRows.flatMap((row) => row.supervisor_id ? [row.supervisor_id] : []))];
   const [currentSupervisors, useSheetFallback, supervisorEmployees] = await Promise.all([
@@ -261,9 +272,8 @@ export async function exportAllPlans(): Promise<ExportCounts> {
   }).supervisorName;
   const records: PlanSummaryRecord[] = [];
 
-  for (const row of monthlyRows) {
+  for (const row of visibleMonthlyRows) {
     const plan = monthlyPlanById.get(row.plan_id);
-    if (plan && !plan.is_active) continue;
     const category = plan ? monthlyCategory(plan.plan_type) : null;
     records.push(planRecord({
       id: row.id,
@@ -281,9 +291,8 @@ export async function exportAllPlans(): Promise<ExportCounts> {
     }));
   }
 
-  for (const row of generalRows) {
+  for (const row of visibleGeneralRows) {
     const plan = generalPlanById.get(row.plan_id);
-    if (plan && !plan.is_active) continue;
     const category = plan ? generalCategory(plan.plan_type) : null;
     records.push(planRecord({
       id: row.id,

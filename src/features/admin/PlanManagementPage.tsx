@@ -4,8 +4,10 @@ import { Download } from 'lucide-react';
 import { z } from 'zod';
 import { loadXlsx } from '../../lib/xlsx';
 import { assertUniquePlanName, customPlanCreateSchema, customPlanTypeSchema, describeDatabaseError, type CustomPlanType } from '../../domain/customPlans';
+import { buildPlanVisibilityGroups, canManagePlanVisibility, type PlanVisibilityItem } from '../../domain/planVisibility';
 import type { UserProfile } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
+import { usePlanSections } from '../../lib/usePlanSections';
 import { CustomPlanTypeDialog } from '../plans/CustomPlanTypeDialog';
 import { exportAllPlans } from './exportAllPlans';
 
@@ -27,7 +29,9 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
   const [showInactive, setShowInactive] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [updatingTypeId, setUpdatingTypeId] = useState<string | null>(null);
+  const [updatingVisibilityId, setUpdatingVisibilityId] = useState<string | null>(null);
+  const canManageVisibility = canManagePlanVisibility(profile.role);
+  const planSections = usePlanSections();
   const types = useQuery({ queryKey: ['custom-plan-types'], queryFn: loadTypes });
 
   async function handleExportAllPlans() {
@@ -45,19 +49,35 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
     }
   }
 
-  async function updateType(type: CustomPlanType, active: boolean) {
+  async function updateVisibility(item: PlanVisibilityItem, active: boolean) {
     setActionError('');
-    setUpdatingTypeId(type.id);
+    setMessage('');
+    setUpdatingVisibilityId(item.id);
     try {
+      if (!canManageVisibility) throw new Error('تعديل حالة الخطط متاح للأدمن ومدير المشروع فقط.');
       if (!supabase) throw new Error('يلزم إعداد Supabase.');
-      const { error } = await supabase.from('custom_plan_types').update({ is_active: active }).eq('id', type.id);
-      if (error) throw error;
-      await queryClient.invalidateQueries({ queryKey: ['custom-plan-types'] });
+      if (item.source === 'section') {
+        const { data, error } = await supabase.from('plan_sections')
+          .update({ is_active: active }).eq('key', item.targetId).select('key').maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error('لم يتم العثور على القسم المطلوب.');
+      } else {
+        const { data, error } = await supabase.from('custom_plan_types')
+          .update({ is_active: active }).eq('id', item.targetId).select('id').maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error('لم يتم العثور على الخطة المخصصة المطلوبة.');
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['plan-sections'] }),
+        queryClient.invalidateQueries({ queryKey: ['custom-plan-types'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-settings-hub'] }),
+      ]);
+      setMessage(`تم ${active ? 'تفعيل' : 'إيقاف'} «${item.name}» بنجاح.`);
     } catch (error) {
-      console.error('Custom plan status update failed', error);
-      setActionError(`تعذر تحديث حالة الخطة: ${describeDatabaseError(error)}`);
+      console.error('Plan visibility update failed', error);
+      setActionError(`تعذر تحديث حالة «${item.name}»: ${describeDatabaseError(error)}`);
     } finally {
-      setUpdatingTypeId(null);
+      setUpdatingVisibilityId(null);
     }
   }
 
@@ -110,14 +130,17 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
 
   const active = (types.data ?? []).filter((type) => type.is_active);
   const hidden = (types.data ?? []).filter((type) => !type.is_active);
+  const visibilityGroups = buildPlanVisibilityGroups(planSections.data ?? [], types.data ?? []);
+  const visibilityLoadError = Boolean(planSections.error || types.error);
   return <section className="grid gap-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-sm text-slate-500">الإعدادات</p><h2 className="text-2xl font-bold text-brand-900">إدارة الخطط</h2></div>
-      <button type="button" onClick={() => void checkSchema()} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">فحص المخطط</button>
+      {canManageVisibility && <button type="button" onClick={() => void checkSchema()} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">فحص المخطط</button>}
     </div>
     {message && <p role="status" className="rounded-lg bg-slate-50 p-3 text-sm">{message}</p>}
     {actionError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{actionError}</p>}
-    <section className="card flex flex-wrap items-center justify-between gap-4 p-5">
+    {canManageVisibility && <>
+      <section className="card flex flex-wrap items-center justify-between gap-4 p-5">
       <div>
         <h3 className="font-bold">تصدير جميع الخطط</h3>
         <p className="mt-1 text-sm text-slate-500">يشمل الخطط الشهرية والعامة والخطط المخصصة، مع جميع الفترات والسجلات.</p>
@@ -140,30 +163,75 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
         <button type="button" onClick={() => setDialogGroup('monthly')} className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800">+ إضافة خطة شهرية</button>
         <button type="button" onClick={() => setDialogGroup('general')} className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800">+ إضافة خطة عامة</button>
       </div>
-    </section>
-    <section className="card grid gap-3 p-5"><h3 className="font-bold">الخطط المفعّلة</h3>
-      {active.map((type) => <PlanItem key={type.id} type={type} updating={updatingTypeId !== null} onSetActive={(value) => void updateType(type, value)} onRename={(name) => renameType(type, name)} onDelete={() => void deleteType(type)} />)}
-      {!active.length && <p className="text-sm text-slate-500">لا توجد خطط مفعّلة.</p>}
-    </section>
-    <section className="card grid gap-3 p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-bold">الخطط غير المفعّلة ({hidden.length})</h3>
-        <label className="inline-flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />
-          إظهار الخطط غير المفعّلة
-        </label>
+      </section>
+    </>}
+    <section className="card grid gap-4 p-5">
+      <div>
+        <h3 className="font-bold">الخطط الظاهرة</h3>
+        <p className="mt-1 text-sm leading-7 text-slate-600">القسم المتوقف يختفي من خطط الزيارات ومتابعة حالة الخطط ولوحة المتابعة لكل المستخدمين. البيانات المحفوظة لا تُحذف.</p>
+        {!canManageVisibility && <p className="mt-1 text-xs text-slate-500">عرض فقط؛ التعديل متاح للأدمن ومدير المشروع.</p>}
       </div>
-      {showInactive && hidden.map((type) => <PlanItem key={type.id} type={type} updating={updatingTypeId !== null} onSetActive={(value) => void updateType(type, value)} onRename={(name) => renameType(type, name)} onDelete={() => void deleteType(type)} />)}
-      {showInactive && !hidden.length && <p className="text-sm text-slate-500">لا توجد خطط غير مفعّلة.</p>}
+      {planSections.error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">تعذر تحميل الأقسام الثابتة: {planSections.error.message}</p>}
+      {types.error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">تعذر تحميل الخطط المخصصة: {types.error.message}</p>}
+      {!visibilityLoadError && (planSections.isLoading || types.isLoading ? <p role="status">جارٍ تحميل الخطط الظاهرة…</p> : (
+        <div className="grid gap-5">
+          {visibilityGroups.map((group) => (
+            <section key={group.kind} className="grid gap-2">
+              <h4 className="text-sm font-bold text-brand-800">{group.label}</h4>
+              {group.items.map((item) => {
+                const disabled = !canManageVisibility || updatingVisibilityId !== null;
+                return <div key={item.id} className="flex items-center justify-between gap-4 border-b border-slate-100 py-3 last:border-0">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-800">{item.name}</p>
+                    <p className="text-xs text-slate-500">{item.source === 'section' ? 'قسم ثابت' : 'خطة مخصصة'}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className={`text-xs font-semibold ${item.isActive ? 'text-emerald-700' : 'text-slate-500'}`}>
+                      {item.isActive ? 'مفعّلة' : 'معطّلة'}
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={item.isActive}
+                      aria-label={`${item.isActive ? 'إيقاف' : 'تفعيل'} ${item.name}`}
+                      disabled={disabled}
+                      onClick={() => void updateVisibility(item, !item.isActive)}
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700 disabled:cursor-not-allowed disabled:opacity-60 ${item.isActive ? 'bg-emerald-600' : 'bg-slate-400'}`}
+                    >
+                      <span aria-hidden="true" className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${item.isActive ? 'right-0.5' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+                </div>;
+              })}
+              {!group.items.length && <p className="text-sm text-slate-500">لا توجد خطط في هذه المجموعة.</p>}
+            </section>
+          ))}
+        </div>
+      ))}
     </section>
-    {dialogGroup && <CustomPlanTypeDialog profile={profile} group={dialogGroup} onClose={() => setDialogGroup(null)} />}
+    {canManageVisibility && <>
+      <section className="card grid gap-3 p-5"><h3 className="font-bold">الخطط المفعّلة</h3>
+        {active.map((type) => <PlanItem key={type.id} type={type} onRename={(name) => renameType(type, name)} onDelete={() => void deleteType(type)} />)}
+        {!active.length && <p className="text-sm text-slate-500">لا توجد خطط مفعّلة.</p>}
+      </section>
+      <section className="card grid gap-3 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-bold">الخطط غير المفعّلة ({hidden.length})</h3>
+          <label className="inline-flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />
+            إظهار الخطط غير المفعّلة
+          </label>
+        </div>
+        {showInactive && hidden.map((type) => <PlanItem key={type.id} type={type} onRename={(name) => renameType(type, name)} onDelete={() => void deleteType(type)} />)}
+        {showInactive && !hidden.length && <p className="text-sm text-slate-500">لا توجد خطط غير مفعّلة.</p>}
+      </section>
+      {dialogGroup && <CustomPlanTypeDialog profile={profile} group={dialogGroup} onClose={() => setDialogGroup(null)} />}
+    </>}
   </section>;
 }
 
-function PlanItem({ type, updating, onSetActive, onRename, onDelete }: {
+function PlanItem({ type, onRename, onDelete }: {
   type: CustomPlanType;
-  updating: boolean;
-  onSetActive: (active: boolean) => void;
   onRename: (name: string) => Promise<void>;
   onDelete: () => void;
 }) {
@@ -204,11 +272,6 @@ function PlanItem({ type, updating, onSetActive, onRename, onDelete }: {
       {error && <p role="alert" className="mt-1 text-rose-700">{error}</p>}
     </div>
     <div className="flex flex-wrap items-center gap-3">
-      <fieldset className="flex gap-3">
-        <legend className="sr-only">حالة الخطة {type.name}</legend>
-        <label className="inline-flex items-center gap-1"><input type="radio" name={`plan-active-${type.id}`} checked={type.is_active} disabled={updating} onChange={() => onSetActive(true)} /> مفعّلة</label>
-        <label className="inline-flex items-center gap-1"><input type="radio" name={`plan-active-${type.id}`} checked={!type.is_active} disabled={updating} onChange={() => onSetActive(false)} /> غير مفعّلة</label>
-      </fieldset>
       <button type="button" onClick={onDelete} className="text-xs text-rose-700 underline">حذف نهائي</button>
     </div>
   </div>;

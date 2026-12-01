@@ -1,5 +1,5 @@
 import { schoolPersonDefault } from './imports';
-import { isKnownGatekeeperName } from './supervisorMigration';
+import { isKnownGatekeeperName } from './gatekeeperNames';
 import { isSupervisorEligibleEmployee } from './workforce';
 
 export type CurrentSchoolSupervisors = {

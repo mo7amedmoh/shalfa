@@ -1,5 +1,5 @@
 import { normalizeImportName, normalizeMinistryNumber } from './imports';
-import { isKnownGatekeeperName } from './supervisorMigration';
+import { isKnownGatekeeperName } from './gatekeeperNames';
 import { resolvePlanSupervisor, type CurrentSchoolSupervisors } from './schoolSupervisors';
 
 export interface PlannedVisit {

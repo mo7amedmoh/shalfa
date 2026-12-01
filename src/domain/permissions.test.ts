@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { PermissionProvider } from '../app/PermissionProvider';
 import { usePermission } from '../app/permissionContext';
-import { filterNavigation, navigation } from '../app/navigation';
+import { adminNavigation, filterNavigation, navigation } from '../app/navigation';
+import type { PlanSection } from './planSections';
 import { parsePermissionKeys, permissionKeys, type PermissionKey } from './permissions';
 
 function KnownPermissionProbe() {
@@ -83,7 +84,7 @@ const surfaces: Surface[] = [
   },
   { id: 'menu/report-tools', legacyRoles: ['admin', 'project_manager', 'area_engineer', 'report_follower'], requires: ['reports.tools'] },
   { id: 'menu/ticket-analysis', legacyRoles: ['admin', 'project_manager'], requires: ['tools.ticket_analysis'] },
-  { id: 'menu/custom-plan-types', legacyRoles: ['admin', 'project_manager'], requires: ['plans.manage_types'] },
+  { id: 'menu/plan-visibility', legacyRoles: roles, requires: ['plans.view'] },
   { id: 'route/dashboard', legacyRoles: roles, requires: ['dashboard.view'] },
   { id: 'route/monthly-plans', legacyRoles: roles, requires: ['plans.view'] },
   { id: 'route/general-plans', legacyRoles: roles, requires: ['plans.view'] },
@@ -98,7 +99,7 @@ const surfaces: Surface[] = [
   { id: 'route/report-tools', legacyRoles: ['admin', 'project_manager', 'area_engineer', 'report_follower'], requires: ['reports.tools'] },
   { id: 'route/ticket-analysis', legacyRoles: ['admin', 'project_manager'], requires: ['tools.ticket_analysis'] },
   { id: 'route/settings', legacyRoles: ['admin', 'project_manager'], requires: ['settings.view'] },
-  { id: 'route/plan-management', legacyRoles: ['admin', 'project_manager'], requires: ['plans.manage_types'] },
+  { id: 'route/plan-management', legacyRoles: roles, requires: ['plans.view'] },
   { id: 'route/users', legacyRoles: ['admin'], requires: ['users.manage'] },
   { id: 'route/audit', legacyRoles: ['admin'], requires: ['audit.view'] },
   { id: 'route/inventory', legacyRoles: ['admin', 'project_manager', 'area_engineer', 'supervisor'], requires: ['inventory.view'] },
@@ -251,6 +252,30 @@ describe('permission catalog and legacy role visibility', () => {
       const administrativeGroup = filtered.find((item) => item.label === 'أعمال إدارية');
       expect(administrativeGroup?.children?.some((link) => link.path.startsWith('/inventory/'))).toBe(false);
     }
+  });
+
+  it('hides disabled fixed plan sections while keeping unconfigured sections and the monthly report visible', () => {
+    const disabledSections: PlanSection[] = [
+      { key: 'maintenance', kind: 'monthly', display_name: 'الصيانة والتكييف', is_active: false, sort_order: 0, updated_at: '' },
+      { key: 'sewage_waste', kind: 'general', display_name: 'نزح مخلفات الصرف الصحي', is_active: false, sort_order: 2, updated_at: '' },
+    ];
+    const filtered = filterNavigation(navigation, new Set<PermissionKey>(['plans.view']), [], disabledSections);
+    const monthlyLinks = filtered.find((item) => item.label === 'الخطط الشهرية')?.children ?? [];
+    const generalLinks = filtered.find((item) => item.label === 'الخطط العامة')?.children ?? [];
+
+    expect(monthlyLinks.map(({ path }) => path)).not.toContain('/plans/maintenance');
+    expect(monthlyLinks.map(({ path }) => path)).toContain('/plans/report');
+    expect(monthlyLinks.map(({ path }) => path)).toContain('/plans/cleaning');
+    expect(generalLinks.map(({ path }) => path)).not.toContain('/general-plans/sewage_waste');
+    expect(generalLinks.map(({ path }) => path)).toContain('/general-plans/water_supply');
+  });
+
+  it('exposes the read-only plan visibility page to all users who can view plans', () => {
+    const entry = adminNavigation.find((item) => item.path === '/settings/plans');
+    expect(entry?.permission).toBe('plans.view');
+    const requiredPermission = entry?.permission;
+    const visibleRoles = roles.filter((role) => requiredPermission !== undefined && rolePermissions[role].has(requiredPermission));
+    expect(visibleRoles).toEqual(roles);
   });
 
   it('keeps the same menus, routes, settings cards, dashboard cards and action buttons for every role', () => {

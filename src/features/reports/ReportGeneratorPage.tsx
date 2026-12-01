@@ -8,6 +8,8 @@ import { reportSchoolNeighbourhood } from '../../domain/reportSchools';
 import { exportReportPdf } from '../../lib/reportPdf';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { supabase } from '../../lib/supabase';
+import { isPlanTypeSectionActive } from '../../domain/planSections';
+import { loadPlanSections } from '../../lib/activePlanIds';
 import { CleaningAttendanceReportForm } from './CleaningAttendanceReportForm';
 import {
   exportDeepCleaningWorkbook,
@@ -90,6 +92,9 @@ async function findPlanReportStatus(
   const generalPlanType = toolId === 'tank-washing' ? 'tank_washing' : toolId === 'pest-control' ? 'pest_control' : null;
   if (!monthlyPlanType && !generalPlanType) return null;
   const kind = monthlyPlanType ? 'monthly' : 'general';
+  const sections = await loadPlanSections();
+  const planType = monthlyPlanType ?? generalPlanType;
+  if (!planType || !isPlanTypeSectionActive(kind, planType, sections)) return null;
   const plansResult = kind === 'monthly'
     ? await supabase.from('monthly_plans').select(APP_SCHEMA_SELECT.id)
       .eq('plan_type', monthlyPlanType).eq('month', `${reportDate.slice(0, 7)}-01`).eq('is_active', true)

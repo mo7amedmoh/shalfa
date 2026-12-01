@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { Download, Pencil } from 'lucide-react';
 import { loadXlsx } from '../../lib/xlsx';
 import { exportBrandedXlsx } from '../../lib/brandedXlsx';
+import { loadActivePlanIds } from '../../lib/activePlanIds';
+import { usePlanSections } from '../../lib/usePlanSections';
 import {
   cleaningSupervisorUpdates,
   monthlySupervisorName,
@@ -24,6 +26,7 @@ import { resolveEligibleSchoolSupervisor } from '../../domain/schoolSupervisors'
 import { isSchoolGatekeeperJobTitle, isSupervisorEligibleEmployee } from '../../domain/workforce';
 import type { ScheduleAssignment } from '../../domain/planScheduler';
 import type { PlanType } from '../../domain/types';
+import { planSectionStatusKey, type PlanSection } from '../../domain/planSections';
 import type { UserProfile } from '../../lib/auth';
 import { fetchAllPages, supabase } from '../../lib/supabase';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
@@ -153,11 +156,14 @@ async function loadCandidates(): Promise<CandidateData> {
   };
 }
 
-async function loadPlans(planType: PlanType) {
+async function loadPlans(planType: PlanType, sections: readonly PlanSection[]) {
   if (!supabase) return [];
+  const activePlanIds = await loadActivePlanIds('monthly_plans', sections);
+  if (!activePlanIds.length) return [];
   const { data, error } = await supabase
     .from('monthly_plans')
     .select(APP_SCHEMA_SELECT.monthlyPlanList)
+    .in('id', activePlanIds)
     .eq('plan_type', planType)
     .eq('is_active', true)
     .order('month', { ascending: false });
@@ -212,7 +218,17 @@ export function MonthlyPlanPage({ planType, profile }: { planType: PlanType; pro
   const [editingRowId, setEditingRowId] = useState('');
   const [redistributionOpen, setRedistributionOpen] = useState(false);
   const candidates = useQuery({ queryKey: ['monthly-plan-candidates'], queryFn: loadCandidates });
-  const plans = useQuery({ queryKey: ['monthly-plans', planType], queryFn: () => loadPlans(planType) });
+  const planSections = usePlanSections();
+  const sections = planSections.data ?? [];
+  const sectionStatus = planSectionStatusKey(sections);
+  const plans = useQuery({
+    queryKey: ['monthly-plans', planType, sectionStatus],
+    queryFn: () => {
+      if (planSections.error) throw planSections.error;
+      return loadPlans(planType, sections);
+    },
+    enabled: !planSections.isLoading,
+  });
   const eligibleIds = useMemo(() => {
     if (!candidates.data?.eligibility) return [];
     return eligibleSchoolIds(
@@ -226,10 +242,13 @@ export function MonthlyPlanPage({ planType, profile }: { planType: PlanType; pro
     return candidates.data?.schools.filter((school) => eligible.has(school.id)) ?? [];
   }, [candidates.data, eligibleIds]);
   const activePlan = plans.data?.find((plan) => plan.id === activePlanId);
+  useEffect(() => {
+    if (activePlanId && plans.data && !plans.data.some((plan) => plan.id === activePlanId)) setActivePlanId('');
+  }, [activePlanId, plans.data]);
   const rows = useQuery({
     queryKey: ['monthly-plan-rows', activePlanId],
     queryFn: () => loadPlanRows(activePlanId),
-    enabled: Boolean(activePlanId),
+    enabled: Boolean(activePlanId && activePlan),
   });
   const canEditSchedule = usePermission('plans.edit_rows');
   const canCreate = usePermission('plans.create_delete');

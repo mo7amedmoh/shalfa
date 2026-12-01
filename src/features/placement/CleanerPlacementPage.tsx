@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { z } from 'zod';
 import { exportBrandedXlsx } from '../../lib/brandedXlsx';
 import { revealResidenceNumbers } from '../../lib/residence';
@@ -29,10 +29,6 @@ const configSchema = z.object({
   classCountHeader: z.string().default('عدد الفصول'),
   schoolSizeHeader: z.string().default(''),
 });
-const cleaningSupervisorSchema = z.object({
-  school_id: z.string().uuid(),
-  supervisor_name: z.string().nullable(),
-});
 const schoolSchema = z.object({
   id: z.string().uuid(),
   school_name: z.string(),
@@ -40,7 +36,22 @@ const schoolSchema = z.object({
   source_fields: z.record(z.string(), z.unknown()),
   size_source: z.enum(SCHOOL_SIZES).nullable(),
 });
-const employeeSchema = z.object({ id: z.string().uuid(), full_name: z.string(), employee_number: z.string().nullable(), job_title: z.string().nullable(), phone: z.string().nullable() });
+const employeeSchema = z.object({
+  id: z.string().uuid(),
+  full_name: z.string(),
+  employee_number: z.string().nullable(),
+  job_title: z.string().nullable(),
+  phone: z.string().nullable(),
+  employee_category: z.string().nullable().optional(),
+  department: z.string().nullable().optional(),
+  nationality: z.string().nullable().optional(),
+  hire_date: z.string().nullable().optional(),
+  employment_status: z.string().nullable().optional(),
+  manager_id: z.string().uuid().nullable().optional(),
+  project_name: z.string().nullable().optional(),
+  short_name: z.string().nullable().optional(),
+  identity_card_path: z.string().nullable().optional(),
+});
 const assignmentSchema = z.object({
   id: z.string().uuid(),
   school_id: z.string().uuid(),
@@ -61,7 +72,6 @@ type SchoolData = {
   schools: School[];
   employees: z.infer<typeof employeeSchema>[];
   assignments: Assignment[];
-  cleaningSupervisors: Map<string, string | null>;
   overrides: Map<string, {
     correctedSize: SchoolSize | null;
     correctedBy: string | null;
@@ -74,7 +84,6 @@ type SchoolSummary = {
   school: School;
   staffing: StaffingResult;
   neighborhood: string;
-  cleaningSupervisorName: string | null;
   exception: z.infer<typeof exceptionSchema> | null;
   correctedSize: SchoolSize | null;
   correctedBy: string | null;
@@ -83,19 +92,23 @@ type SchoolSummary = {
   correctionMismatch: boolean;
 };
 
-async function loadPlacementData(): Promise<SchoolData> {
-  if (!supabase) return { schools: [], employees: [], assignments: [], cleaningSupervisors: new Map(), overrides: new Map(), config: null };
-  const [schoolsResult, employeeResult, assignmentResult, supervisorResult, correctionRows, exceptionResult, configResult, rulesResult] = await Promise.all([
+async function loadPlacementData(canViewIdImage: boolean, canManageEmployeeProfile: boolean): Promise<SchoolData> {
+  if (!supabase) return { schools: [], employees: [], assignments: [], overrides: new Map(), config: null };
+  const [schoolsResult, employeeResult, assignmentResult, correctionRows, exceptionResult, configResult, rulesResult] = await Promise.all([
     supabase.from('schools').select(APP_SCHEMA_SELECT.schoolsWithSize).order('name'),
-    supabase.from('employees').select(APP_SCHEMA_SELECT.employeesBasic).eq('category', 'cleaner').order('full_name'),
+    supabase.from('employees').select([
+      canManageEmployeeProfile
+        ? APP_SCHEMA_SELECT.employeesCleaner.split(',').filter((column) => column !== 'identity_card_path').join(',')
+        : APP_SCHEMA_SELECT.employeesBasic,
+      ...(canViewIdImage ? ['identity_card_path'] : []),
+    ].join(',')).eq('category', 'cleaner').order('full_name'),
     supabase.from('cleaner_assignments').select(APP_SCHEMA_SELECT.cleanerAssignments),
-    supabase.rpc('list_cleaner_assignment_supervisors'),
     loadSchoolSizeCorrections(),
     supabase.from('staffing_exceptions').select(APP_SCHEMA_SELECT.staffingException),
     supabase.from('app_config').select(APP_SCHEMA_SELECT.appConfigValue).eq('key', 'plan_eligibility').maybeSingle(),
     supabase.from('app_config').select(APP_SCHEMA_SELECT.appConfigValue).eq('key', 'staffing_rules').maybeSingle(),
   ]);
-  for (const result of [schoolsResult, employeeResult, assignmentResult, supervisorResult, exceptionResult, configResult, rulesResult]) {
+  for (const result of [schoolsResult, employeeResult, assignmentResult, exceptionResult, configResult, rulesResult]) {
     if (result.error) throw result.error;
   }
   const overrides = new Map<string, {
@@ -134,8 +147,6 @@ async function loadPlacementData(): Promise<SchoolData> {
     schools: z.array(schoolSchema).parse(schoolsResult.data),
     employees: z.array(employeeSchema).parse(employeeResult.data),
     assignments: z.array(assignmentSchema).parse(assignmentResult.data),
-    cleaningSupervisors: new Map(z.array(cleaningSupervisorSchema).parse(supervisorResult.data)
-      .map(({ school_id, supervisor_name }) => [school_id, supervisor_name] as const)),
     overrides,
     config: configResult.data
       ? { ...configSchema.parse(configResult.data.value), staffingRules }
@@ -150,20 +161,38 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
   const shortageOnly = searchParams.get('shortage') === 'true';
   const preferences = useContext(preferencesContext);
   const [viewMode, setViewMode] = useState(preferences.cleaner_placement_view);
+  const [balanceFilter, setBalanceFilter] = useState<'all' | 'shortage' | 'surplus'>(shortageOnly ? 'shortage' : 'all');
   const [search, setSearch] = useState('');
   const [correctionMismatchOnly, setCorrectionMismatchOnly] = useState(false);
   const [tablePage, setTablePage] = useState(1);
-  const [newCleaner, setNewCleaner] = useState<Record<string, string>>({});
+  const [newCleaner, setNewCleaner] = useState({ fullName: '', residenceNo: '' });
+  const [openSchoolId, setOpenSchoolId] = useState<string | null>(null);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  const [identityCardUrl, setIdentityCardUrl] = useState('');
+  const [identityCardFile, setIdentityCardFile] = useState<File | null>(null);
+  const [identityCardError, setIdentityCardError] = useState('');
+  const [showIdentityCard, setShowIdentityCard] = useState(false);
+  const [uploadingIdentityCard, setUploadingIdentityCard] = useState(false);
   const [exceptions, setExceptions] = useState<Record<string, { requiredCleaners: string; reason: string }>>({});
   const [correctedSizes, setCorrectedSizes] = useState<Record<string, SchoolSize | ''>>({});
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
-  const data = useQuery({ queryKey: ['cleaner-placement-data'], queryFn: loadPlacementData, enabled: Boolean(profile) });
   const canManage = usePermission('workforce.assign_cleaners');
   const canManageStaffingRules = usePermission('staffing.exceptions.manage');
   const canCorrectSchoolSize = usePermission('schools.correct_size');
   const canRevealResidence = usePermission('residence.reveal');
-  const canShowResidenceToggle = canRevealResidence && canManageStaffingRules;
+  const canViewIdImage = usePermission('workforce.view_id_image');
+  const canManageEmployeeProfile = usePermission('settings.view');
+  const data = useQuery({
+    queryKey: ['cleaner-placement-data', canViewIdImage, canManageEmployeeProfile],
+    queryFn: () => loadPlacementData(canViewIdImage, canManageEmployeeProfile),
+    enabled: Boolean(profile),
+  });
+  const selectedEmployee = data.data?.employees.find((employee) => employee.id === selectedEmployeeId) ?? null;
+  const selectedEmployeeAssignment = data.data?.assignments.find((assignment) => assignment.employee_id === selectedEmployeeId) ?? null;
+  const selectedEmployeeSchool = selectedEmployeeAssignment
+    ? data.data?.schools.find((school) => school.id === selectedEmployeeAssignment.school_id) ?? null
+    : null;
   useEffect(() => setViewMode(preferences.cleaner_placement_view), [preferences.cleaner_placement_view]);
   const eligibleIds = useMemo(() => {
     if (!data.data?.config) return [];
@@ -192,7 +221,6 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
         school,
         staffing,
         neighborhood: String(school.source_fields['الحي'] ?? 'غير محدد'),
-        cleaningSupervisorName: data.data!.cleaningSupervisors.get(school.id) ?? null,
         exception: override?.exception ?? null,
         correctedSize,
         correctedBy: override?.correctedBy ?? null,
@@ -203,27 +231,99 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
     });
   }, [data.data, eligibleIds]);
   const correctionMismatchCount = summaries.filter((row) => row.correctionMismatch).length;
+  const shortageSchoolCount = summaries.filter((row) => row.staffing.shortage > 0).length;
+  const surplusSchoolCount = summaries.filter((row) => row.staffing.surplus > 0).length;
   const filtered = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     return summaries.filter(({ school, neighborhood, staffing, correctionMismatch }) =>
-      (!shortageOnly || staffing.shortage > 0)
+      (balanceFilter !== 'shortage' || staffing.shortage > 0)
+      && (balanceFilter !== 'surplus' || staffing.surplus > 0)
       && (!correctionMismatchOnly || correctionMismatch)
       && `${school.school_name} ${school.ministry_number} ${neighborhood}`.toLocaleLowerCase().includes(query),
     );
-  }, [summaries, search, shortageOnly, correctionMismatchOnly]);
-  useEffect(() => setTablePage(1), [shortageOnly, correctionMismatchOnly]);
+  }, [summaries, search, balanceFilter, correctionMismatchOnly]);
+  useEffect(() => {
+    setBalanceFilter(shortageOnly ? 'shortage' : 'all');
+  }, [shortageOnly]);
+  useEffect(() => setTablePage(1), [balanceFilter, correctionMismatchOnly]);
   const pagedSchools = paginateRows(filtered, tablePage);
+  const employeeDirectory = useMemo(() => {
+    const employeesById = new Map((data.data?.employees ?? []).map((employee) => [employee.id, employee]));
+    const assignmentByEmployeeId = new Map((data.data?.assignments ?? []).map((assignment) => [assignment.employee_id, assignment]));
+    const query = search.trim().toLocaleLowerCase();
+    return [...employeesById.values()].map((employee) => {
+      const assignment = assignmentByEmployeeId.get(employee.id) ?? null;
+      const school = assignment
+        ? data.data?.schools.find((item) => item.id === assignment.school_id) ?? null
+        : null;
+      return { employee, assignment, school };
+    }).filter(({ employee, school }) =>
+      `${employee.full_name} ${school?.school_name ?? ''} ${school?.ministry_number ?? ''}`.toLocaleLowerCase().includes(query),
+    );
+  }, [data.data, search]);
+  const pagedDirectory = paginateRows(employeeDirectory, tablePage);
+  const openSchoolAssignments = useMemo(
+    () => data.data?.assignments.filter((item) => item.school_id === openSchoolId) ?? [],
+    [data.data?.assignments, openSchoolId],
+  );
+  const openSchool = summaries.find((item) => item.school.id === openSchoolId) ?? null;
+
+  useEffect(() => {
+    if (!openSchoolId || !canRevealResidence || openSchoolAssignments.length === 0) return;
+    let cancelled = false;
+    void revealResidenceNumbers('employees', openSchoolAssignments.map(({ employee_id }) => employee_id))
+      .then((numbers) => {
+        if (cancelled) return;
+        setRevealed((current) => ({ ...current, ...Object.fromEntries(numbers) }));
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setMessage(`تعذر إظهار أرقام الإقامة: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    return () => { cancelled = true; };
+  }, [openSchoolId, canRevealResidence, openSchoolAssignments]);
+
+  useEffect(() => {
+    setIdentityCardUrl('');
+    setIdentityCardError('');
+    setShowIdentityCard(false);
+    setIdentityCardFile(null);
+    if (!supabase || !canViewIdImage || !selectedEmployee?.identity_card_path) return;
+    let cancelled = false;
+    void supabase.storage.from('employee-identity').createSignedUrl(selectedEmployee.identity_card_path, 600)
+      .then(({ data: result, error }) => {
+        if (error) throw error;
+        if (!result?.signedUrl) throw new Error('لم يُنشأ رابط مؤقت لصورة الهوية.');
+        if (!cancelled) setIdentityCardUrl(result.signedUrl);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setIdentityCardError(`تعذر تجهيز صورة الهوية: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    return () => { cancelled = true; };
+  }, [selectedEmployee?.id, selectedEmployee?.identity_card_path, canViewIdImage]);
 
   const persistAssignment = useMutation({
-    mutationFn: async ({ schoolId, employeeId }: { schoolId: string; employeeId: string }) => {
+    mutationFn: async ({ schoolId, fullName, residenceNo }: { schoolId: string; fullName: string; residenceNo: string }) => {
       if (!supabase || !canManage) throw new Error('لا تملك صلاحية تعديل التسكين.');
-      if (!employeeId) throw new Error('اختر عاملاً أولاً.');
-      const { error } = await supabase.from('cleaner_assignments').insert({ school_id: schoolId, employee_id: employeeId, labour_source: 'ajeer' });
+      const input = z.object({
+        fullName: z.string().trim().min(2, 'أدخل اسم العامل.').max(120),
+        residenceNo: z.string().trim().min(1, 'أدخل رقم الإقامة.').max(30),
+      }).parse({ fullName, residenceNo });
+      const { error } = await supabase.rpc('resolve_import_cleaner', {
+        p_school_id: schoolId,
+        p_full_name: input.fullName,
+        p_employee_no: null,
+        p_residence_no: input.residenceNo,
+        p_labour_source: 'ajeer',
+      });
       if (error) throw error;
     },
     onSuccess: async () => {
-      setMessage('تم تحديث التسكين.');
-      await client.invalidateQueries({ queryKey: ['cleaner-placement-data'] });
+      setMessage('تمت إضافة العامل وتسكينه مباشرة.');
+      setNewCleaner({ fullName: '', residenceNo: '' });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['cleaner-placement-data'] }),
+        client.invalidateQueries({ queryKey: ['employees'] }),
+      ]);
     },
     onError: (error: Error) => setMessage(`تعذر تحديث التسكين: ${error.message}`),
   });
@@ -307,6 +407,73 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
     const residenceNumber = parsed.data[0].residence_no;
     if (!residenceNumber) return setMessage('لا يوجد رقم إقامة مسجل لهذا الموظف.');
     setRevealed((current) => ({ ...current, [employeeId]: residenceNumber }));
+  }
+
+  async function openIdentityCard() {
+    if (!supabase || !selectedEmployee || !canViewIdImage || !selectedEmployee.identity_card_path) return;
+    const { error } = await supabase.rpc('log_employee_identity_open', { p_employee_id: selectedEmployee.id });
+    if (error) {
+      setIdentityCardError(`تعذر تسجيل فتح الهوية: ${error.message}`);
+      return;
+    }
+    if (!identityCardUrl) {
+      setIdentityCardError('تعذر تجهيز صورة الهوية للعرض.');
+      return;
+    }
+    setShowIdentityCard(true);
+    setIdentityCardError('');
+  }
+
+  async function saveIdentityCard() {
+    if (!supabase || !selectedEmployee || !identityCardFile || !canManageEmployeeProfile || !canViewIdImage) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(identityCardFile.type)
+      || identityCardFile.size < 1
+      || identityCardFile.size > 5 * 1024 * 1024) {
+      setIdentityCardError('اختر صورة JPG أو PNG أو WebP لا يتجاوز حجمها 5 ميجابايت.');
+      return;
+    }
+
+    setUploadingIdentityCard(true);
+    setIdentityCardError('');
+    const extension = identityCardFile.type === 'image/png' ? 'png' : identityCardFile.type === 'image/webp' ? 'webp' : 'jpg';
+    const identityCardPath = `employees/${selectedEmployee.id}/${crypto.randomUUID()}.${extension}`;
+    try {
+      const { error: uploadError } = await supabase.storage.from('employee-identity').upload(identityCardPath, identityCardFile, {
+        contentType: identityCardFile.type,
+        upsert: false,
+      });
+      if (uploadError) throw uploadError;
+
+      const { error } = await supabase.rpc('update_employee_profile', {
+        p_employee_id: selectedEmployee.id,
+        p_full_name: selectedEmployee.full_name,
+        p_employee_no: selectedEmployee.employee_number ?? '',
+        p_job_title: selectedEmployee.job_title ?? '',
+        p_category: selectedEmployee.employee_category ?? 'cleaner',
+        p_department: selectedEmployee.department ?? '',
+        p_phone: selectedEmployee.phone ?? '',
+        p_project_name: selectedEmployee.project_name ?? '',
+        p_manager_id: selectedEmployee.manager_id,
+        p_nationality: selectedEmployee.nationality ?? '',
+        p_hire_date: selectedEmployee.hire_date ?? '',
+        p_status: selectedEmployee.employment_status ?? 'active',
+        p_identity_card_path: identityCardPath,
+        p_short_name: selectedEmployee.short_name ?? '',
+      });
+      if (error) {
+        const { error: cleanupError } = await supabase.storage.from('employee-identity').remove([identityCardPath]);
+        if (cleanupError) throw new Error(`${error.message} وتعذر تنظيف الصورة المرفوعة: ${cleanupError.message}`);
+        throw error;
+      }
+
+      setIdentityCardFile(null);
+      setMessage('تم حفظ صورة الهوية.');
+      await client.invalidateQueries({ queryKey: ['cleaner-placement-data'] });
+    } catch (error) {
+      setIdentityCardError(`تعذر حفظ صورة الهوية: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setUploadingIdentityCard(false);
+    }
   }
 
   async function exportSummary() {
@@ -405,7 +572,7 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
   const sizeMismatchCount = summaries.filter((row) => row.staffing.sizeDiffersFromClassCount).length;
   const groupedByNeighborhood = groupTotal(filtered, (row) => row.neighborhood);
   const saveViewMode = useMutation({
-    mutationFn: async (next: 'editable' | 'compact') => {
+    mutationFn: async (next: 'placement' | 'index') => {
       if (!supabase || !profile) throw new Error('يلزم تسجيل الدخول لحفظ تفضيل العرض.');
       const { error } = await supabase.from('profiles').update({
         prefs: { ...preferences, cleaner_placement_view: next },
@@ -423,11 +590,11 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
 
   return (
     <div className="grid gap-5">
-      <section className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-sm text-slate-500">الاحتياج حسب الفصول والاستثناءات المعتمدة</p><h2 className="mt-1 text-2xl font-bold text-brand-900">تسكين العمالة</h2></div><ImportWizardLauncher target={{ kind: 'cleaners' }} profile={profile} /></section>
+      <section className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-sm text-slate-500">{viewMode === 'placement' ? 'الاحتياج حسب الفصول والاستثناءات المعتمدة' : 'دليل العاملين والمدارس المسندة'}</p><h2 className="mt-1 text-2xl font-bold text-brand-900">{viewMode === 'placement' ? 'تسكين العمالة' : 'فهرس عمالة النظافة'}</h2></div>{viewMode === 'placement' && <ImportWizardLauncher target={{ kind: 'cleaners' }} profile={profile} />}</section>
       {data.error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">تعذر تحميل بيانات التسكين: {data.error.message}</div>}
-      {shortageOnly && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">تصفية مفعلة: المدارس التي لديها عجز في عمالة النظافة.</p>}
-      {!data.data?.config && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-7 text-amber-950">يلزم إعداد مطابقة أهلية المدارس في إعدادات النظام قبل عرض المدارس المستقلة والمشترك الأساسي.</div>}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      {shortageOnly && viewMode === 'placement' && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">تصفية مفعلة: المدارس التي لديها عجز في عمالة النظافة.</p>}
+      {!data.data?.config && viewMode === 'placement' && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-7 text-amber-950">يلزم إعداد مطابقة أهلية المدارس في إعدادات النظام قبل عرض المدارس المستقلة والمشترك الأساسي.</div>}
+      {viewMode === 'placement' && <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Metric label="المطلوب" value={totals.required} formatNumber={formatNumber} />
         <Metric label="المسند" value={totals.assigned} formatNumber={formatNumber} />
         <Metric label="العجز" value={totals.shortage} formatNumber={formatNumber} />
@@ -438,168 +605,202 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
             {formatNumber(sizeMismatchCount)}
           </Link>
         </article>
-      </section>
-      <section className="card grid gap-4 p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <label className="min-w-60 flex-1 text-sm font-semibold">بحث باسم المدرسة أو الرقم الوزاري أو الحي<input value={search} onChange={(event) => { setSearch(event.target.value); setTablePage(1); }} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-          <div className="flex flex-wrap gap-2">
-            <button
+      </section>}
+      <section className="card grid min-w-0 gap-4 p-5">
+        <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
+          <label className="min-w-60 flex-1 text-sm font-semibold">
+            {viewMode === 'placement' ? 'بحث باسم المدرسة أو الرقم الوزاري أو الحي' : 'بحث باسم العامل أو المدرسة أو الرقم الوزاري'}
+            <input value={search} onChange={(event) => { setSearch(event.target.value); setTablePage(1); }} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" />
+          </label>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            {viewMode === 'placement' && <div role="group" aria-label="تصفية المدارس حسب حالة العمالة" className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+              {([
+                { id: 'all', label: 'كل المدارس', count: summaries.length },
+                { id: 'shortage', label: 'بها عجز', count: shortageSchoolCount },
+                { id: 'surplus', label: 'بها فائض', count: surplusSchoolCount },
+              ] as const).map(({ id, label, count }) => <button
+                key={id}
+                type="button"
+                aria-pressed={balanceFilter === id}
+                onClick={() => setBalanceFilter(id)}
+                className={`rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${balanceFilter === id ? 'bg-brand-800 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-brand-900'}`}
+              >
+                {label} · {formatNumber(count)}
+              </button>)}
+            </div>}
+            {viewMode === 'placement' && <button
               type="button"
               aria-pressed={correctionMismatchOnly}
               onClick={() => setCorrectionMismatchOnly((current) => !current)}
               className={`rounded-lg border px-3 py-2 text-sm font-semibold ${correctionMismatchOnly ? 'border-violet-700 bg-violet-50 text-violet-900' : 'border-slate-300 text-slate-700'}`}
             >
-              مدارس عليها تصحيح يخالف الشيت · {formatNumber(correctionMismatchCount)}
-            </button>
+              تصحيح يخالف الشيت · {formatNumber(correctionMismatchCount)}
+            </button>}
             <label className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm">
               <span>طريقة العرض</span>
               <select value={viewMode} disabled={saveViewMode.isPending} onChange={(event) => {
-                const next = event.target.value === 'compact' ? 'compact' : 'editable';
+                const next = event.target.value === 'index' ? 'index' : 'placement';
                 setViewMode(next);
                 setTablePage(1);
                 saveViewMode.mutate(next);
-              }} className="rounded border border-slate-300 px-2 py-1">
-                <option value="editable">تفصيلي قابل للتعديل</option>
-                <option value="compact">مختصر</option>
+              }} className="max-w-full rounded border border-slate-300 px-2 py-1">
+                <option value="placement">تسكين المدارس</option>
+                <option value="index">فهرس العمالة</option>
               </select>
             </label>
-            <button type="button" onClick={exportSummary} disabled={!filtered.length} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50">تصدير Excel</button>
+            {viewMode === 'placement' && <button type="button" onClick={exportSummary} disabled={!filtered.length} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50">تصدير Excel</button>}
           </div>
         </div>
-        {data.isLoading ? <p role="status">جارٍ تحميل السجلات…</p> : filtered.length === 0 ? <p className="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-500">لا توجد مدارس مؤهلة أو سجلات مطابقة.</p> : (
-          viewMode === 'compact' ? (
-            <div className="grid gap-3">
-              <div className="table-scroll cleaner-placement-table-scroll" role="region" aria-label="جدول التسكين المختصر" tabIndex={0}>
-                <table className="cleaner-placement-table cleaner-placement-compact-table">
-                  <thead><tr>
-                    <th scope="col">الرقم الوزاري</th><th scope="col">المدرسة</th><th scope="col">الحجم</th>
-                    <th scope="col">مطلوب / مسند</th><th scope="col">أسماء العمال</th><th scope="col">الحالة</th>
-                    {canManageStaffingRules && <th scope="col">إجراء</th>}
-                  </tr></thead>
-                  <tbody>{pagedSchools.rows.map(({ school, staffing, correctedSize, correctedBy, correctedAt, sheetDeclaredSize }) => {
-                  const assignments = data.data?.assignments.filter((item) => item.school_id === school.id) ?? [];
+        {data.isLoading ? <p role="status">جارٍ تحميل السجلات…</p> : viewMode === 'placement' ? (
+          filtered.length === 0 ? <p className="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-500">لا توجد مدارس مؤهلة أو سجلات مطابقة.</p> : <div className="grid min-w-0 gap-3">
+            <div className="table-scroll cleaner-placement-table-scroll" role="region" aria-label="جدول تسكين عمال النظافة" tabIndex={0}>
+              <table className="cleaner-placement-table cleaner-placement-compact-table cleaner-directory-table">
+                <thead><tr>
+                  <th scope="col">الرقم الوزاري</th>
+                  <th scope="col">اسم المدرسة</th>
+                  <th scope="col">حجم المدرسة</th>
+                  <th scope="col">عدد العمالة المطلوب</th>
+                  <th scope="col">عدد العمالة المسكنة</th>
+                </tr></thead>
+                <tbody>{pagedSchools.rows.map(({ school, staffing, exception, correctedSize, correctedBy, correctedAt, sheetDeclaredSize }) => {
                   const balance = staffing.requiredCleaners === null
                     ? { label: 'الاحتياج غير محدد', style: 'bg-slate-100 text-slate-700' }
                     : staffing.shortage > 0
-                      ? { label: `عجز ${staffing.shortage}`, style: 'bg-rose-50 text-rose-800' }
+                      ? { label: `عجز ${formatNumber(staffing.shortage)}`, style: 'bg-rose-50 text-rose-800' }
                       : staffing.surplus > 0
-                        ? { label: `فائض ${staffing.surplus}`, style: 'bg-amber-50 text-amber-900' }
+                        ? { label: `فائض ${formatNumber(staffing.surplus)}`, style: 'bg-amber-50 text-amber-900' }
                         : { label: 'مكتمل', style: 'bg-emerald-50 text-emerald-800' };
-                    return <tr key={school.id}>
-                        <td data-label="الرقم الوزاري"><span dir="ltr">{school.ministry_number}</span></td>
-                        <td data-label="المدرسة" className="cleaner-placement-school-name">{school.school_name}</td>
-                        <td data-label="الحجم">
-                          {sizeLabel(staffing.size)}
-                          <SchoolSizeCorrectionBadge
-                            sheetSize={sheetDeclaredSize}
-                            correctedSize={correctedSize}
-                            updatedByName={correctedBy}
-                            updatedAt={correctedAt}
-                            formatDateTime={formatDateTime}
-                          />
-                        </td>
-                        <td data-label="مطلوب / مسند">{formatNumber(staffing.requiredCleaners ?? '—')} / {formatNumber(staffing.assignedCleaners)}</td>
-                        <td data-label="أسماء العمال">{assignments.map((item) => item.employee?.full_name ?? item.employee_id).join('، ') || '—'}</td>
-                        <td data-label="الحالة"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${balance.style}`}>{balance.label}</span></td>
-                        {canManageStaffingRules && <td data-label="إجراء">{correctedSize && <button type="button" onClick={() => requestCorrectionRemoval(school.id)} disabled={saveCorrection.isPending} className="rounded border border-rose-300 px-2 py-1 text-xs font-semibold text-rose-800 disabled:opacity-50">إلغاء التصحيح</button>}</td>}
-                    </tr>;
-                  })}</tbody>
-                </table>
-              </div>
-              <TablePagination
-                label="جدول التسكين المختصر"
-                totalRows={filtered.length}
-                pageSize={TABLE_PAGE_SIZE}
-                currentPage={pagedSchools.currentPage}
-                pageCount={pagedSchools.pageCount}
-                onPageChange={setTablePage}
-                formatNumber={formatNumber}
-              />
+                  return <tr key={school.id}>
+                    <td data-label="الرقم الوزاري"><span dir="ltr">{school.ministry_number}</span></td>
+                    <td data-label="اسم المدرسة" className="cleaner-placement-school-name">
+                      <span className="font-semibold">{school.school_name}</span>
+                      {staffing.sizeDiffersFromClassCount && <span className="mt-1 inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-900">الحجم يختلف عن عدد الفصول</span>}
+                      {(canCorrectSchoolSize || canManageStaffingRules) && <details className="mt-2">
+                        <summary className="cursor-pointer text-xs font-semibold text-brand-800">إعدادات المدرسة</summary>
+                        {canCorrectSchoolSize && <div className="mt-2 flex flex-wrap items-end gap-2">
+                          <label className="grid gap-1 text-xs font-semibold text-slate-600">تصحيح الحجم
+                            <select value={correctedSizes[school.id] ?? correctedSize ?? ''} onChange={(event) => setCorrectedSizes((current) => ({
+                              ...current,
+                              [school.id]: normalizeSchoolSize(event.target.value) ?? '',
+                            }))} className="rounded-lg border border-slate-300 px-2 py-1 text-xs">
+                              <option value="">دون تصحيح يدوي</option>
+                              {SCHOOL_SIZES.map((size) => <option key={size} value={size}>{SCHOOL_SIZE_LABELS[size]}</option>)}
+                            </select>
+                          </label>
+                          <button type="button" onClick={() => saveCorrection.mutate({
+                            schoolId: school.id,
+                            correctedSize: correctedSizes[school.id] === undefined ? correctedSize : correctedSizes[school.id] || null,
+                          })} disabled={saveCorrection.isPending} className="rounded border border-amber-300 px-2 py-1 text-xs text-amber-900 disabled:opacity-50">حفظ الحجم</button>
+                          {correctedSize && <button type="button" onClick={() => requestCorrectionRemoval(school.id)} disabled={saveCorrection.isPending} className="rounded border border-rose-300 px-2 py-1 text-xs text-rose-800 disabled:opacity-50">إلغاء التصحيح</button>}
+                        </div>}
+                        {canManageStaffingRules && staffing.requiredCleaners !== null && <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
+                          <input aria-label="العدد المطلوب بعد الاستثناء" type="number" min="0" value={exceptions[school.id]?.requiredCleaners ?? String(exception?.requiredCleaners ?? staffing.requiredCleaners)} onChange={(event) => setExceptions((current) => ({ ...current, [school.id]: { requiredCleaners: event.target.value, reason: current[school.id]?.reason ?? exception?.reason ?? '' } }))} className="rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+                          <input aria-label="سبب الاستثناء" value={exceptions[school.id]?.reason ?? exception?.reason ?? ''} onChange={(event) => setExceptions((current) => ({ ...current, [school.id]: { requiredCleaners: current[school.id]?.requiredCleaners ?? String(exception?.requiredCleaners ?? staffing.requiredCleaners), reason: event.target.value } }))} placeholder="سبب الاستثناء" className="rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+                          <button type="button" onClick={() => saveException.mutate({ schoolId: school.id, required: exceptions[school.id]?.requiredCleaners ?? String(exception?.requiredCleaners ?? staffing.requiredCleaners), reason: exceptions[school.id]?.reason ?? exception?.reason ?? '' })} disabled={saveException.isPending} className="rounded-lg border border-slate-300 px-2 py-1 text-xs disabled:opacity-50">حفظ الاستثناء</button>
+                        </div>}
+                      </details>}
+                    </td>
+                    <td data-label="حجم المدرسة">
+                      {sizeLabel(staffing.size)}
+                      <SchoolSizeCorrectionBadge sheetSize={sheetDeclaredSize} correctedSize={correctedSize} updatedByName={correctedBy} updatedAt={correctedAt} formatDateTime={formatDateTime} />
+                    </td>
+                    <td data-label="عدد العمالة المطلوب">{formatNumber(staffing.requiredCleaners ?? '—')}</td>
+                    <td data-label="عدد العمالة المسكنة">
+                      <button type="button" onClick={() => setOpenSchoolId(school.id)} className="inline-flex min-w-12 items-center justify-center rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 font-bold text-brand-900 hover:bg-brand-100" aria-label={`عرض العمالة المسكنة في ${school.school_name}`}>
+                        {formatNumber(staffing.assignedCleaners)}
+                      </button>
+                      <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${balance.style}`}>{balance.label}</span>
+                    </td>
+                  </tr>;
+                })}</tbody>
+              </table>
             </div>
-          ) : <div className="grid gap-3">
-            {pagedSchools.rows.map(({ school, staffing, neighborhood, cleaningSupervisorName, exception, correctedSize, correctedBy, correctedAt, sheetDeclaredSize }) => <article key={school.id} className="rounded-xl border border-slate-200 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div><h3 className="font-bold">{school.school_name}</h3><p className="mt-1 text-xs text-slate-500">الرقم الوزاري: {school.ministry_number} · الحي: {neighborhood}</p></div>
-                <div className="flex flex-wrap gap-2 text-xs">
-                  <span className="rounded-full bg-brand-50 px-2.5 py-1 text-brand-900">الحجم: {sizeLabel(staffing.size)}</span>
-                  <SchoolSizeCorrectionBadge
-                    sheetSize={sheetDeclaredSize}
-                    correctedSize={correctedSize}
-                    updatedByName={correctedBy}
-                    updatedAt={correctedAt}
-                    formatDateTime={formatDateTime}
-                  />
-                  {staffing.sizeDiffersFromClassCount && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-900">الحجم يختلف عن عدد الفصول</span>}
-                  {correctedSize && <span className="rounded-full bg-violet-50 px-2.5 py-1 text-violet-900">تصحيح يدوي: {sizeLabel(correctedSize)}</span>}
-                  {exception && <span className="rounded-full bg-violet-50 px-2.5 py-1 text-violet-900">استثناء معتمد</span>}
-                  {canCorrectSchoolSize && correctedSize && <button type="button" onClick={() => requestCorrectionRemoval(school.id)} disabled={saveCorrection.isPending} className="rounded border border-rose-300 px-2.5 py-1 font-semibold text-rose-800 disabled:opacity-50">إلغاء التصحيح</button>}
-                </div>
-              </div>
-              <div className="mt-3 grid gap-2 text-sm sm:grid-cols-4">
-                <p>الفصول: {parseClassCount(school.source_fields[data.data?.config?.classCountHeader ?? '']) ?? 'غير متاح'}</p>
-                <p>المطلوب: {staffing.requiredCleaners ?? 'غير محدد'}</p><p>المسند: {staffing.assignedCleaners}</p><p>العجز: {staffing.shortage} · الفائض: {staffing.surplus}</p>
-              </div>
-              <div className="mt-3 grid gap-2">
-                {(data.data?.assignments.filter((item) => item.school_id === school.id) ?? []).map((assignment) => <div key={assignment.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm">
-                  <span className="font-semibold">{assignment.employee?.full_name ?? assignment.employee_id}</span>
-                  <span className="text-xs text-slate-600">مشرف النظافة: {cleaningSupervisorName ?? 'غير مسند'}</span>
-                  <span className="text-xs text-slate-500">{assignment.labour_source === 'ajeer' ? 'عقد أجير' : 'مصدر العمالة غير محدد'}</span>
-                  <span className="text-xs text-slate-600">{revealed[assignment.employee_id] ?? '••••••'}</span>
-                  {canShowResidenceToggle && <button type="button" onClick={() => void revealResidence(assignment.employee_id)} aria-label={revealed[assignment.employee_id] ? 'إخفاء رقم الإقامة' : 'إظهار رقم الإقامة'} className="rounded p-1 text-brand-700">{revealed[assignment.employee_id] ? <EyeOff size={15} /> : <Eye size={15} />}</button>}
-                  {canManage && <button type="button" onClick={() => deleteAssignment.mutate(assignment.id)} className="me-auto text-xs text-rose-700">إزالة</button>}
-                </div>)}
-              </div>
-              {canManage && <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                <select value={newCleaner[school.id] ?? ''} onChange={(event) => setNewCleaner((current) => ({ ...current, [school.id]: event.target.value }))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="">اختر عاملاً</option>{(data.data?.employees ?? []).map((employee) => <option key={employee.id} value={employee.id}>{employee.full_name} · {employee.job_title}</option>)}</select>
-                <p className="self-center text-sm text-slate-600">مصدر العمالة: عقد أجير</p>
-                <button type="button" onClick={() => persistAssignment.mutate({ schoolId: school.id, employeeId: newCleaner[school.id] ?? '' })} disabled={persistAssignment.isPending} className="rounded-lg border border-brand-700 px-3 py-2 text-sm font-semibold text-brand-800 disabled:opacity-50">إضافة عامل</button>
-              </div>}
-              {canManageStaffingRules && <details className="mt-3 rounded-lg border border-slate-200 p-3">
-                <summary className="cursor-pointer text-sm font-semibold">تصحيح يدوي للحجم</summary>
-                <div className="mt-3 flex flex-wrap items-end gap-2">
-                  <label className="grid gap-1 text-xs font-semibold text-slate-600">الحجم المعتمد يدوياً
-                    <select value={correctedSizes[school.id] ?? correctedSize ?? ''} onChange={(event) => setCorrectedSizes((current) => ({
-                      ...current,
-                      [school.id]: normalizeSchoolSize(event.target.value) ?? '',
-                    }))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
-                      <option value="">دون تصحيح يدوي</option>
-                      {SCHOOL_SIZES.map((size) => <option key={size} value={size}>{SCHOOL_SIZE_LABELS[size]}</option>)}
-                    </select>
-                  </label>
-                  <button type="button" onClick={() => saveCorrection.mutate({
-                    schoolId: school.id,
-                    correctedSize: correctedSizes[school.id] === undefined
-                      ? correctedSize
-                      : correctedSizes[school.id] || null,
-                  })} disabled={saveCorrection.isPending} className="rounded-lg border border-amber-300 px-3 py-2 text-sm text-amber-900 disabled:opacity-50">حفظ التصحيح</button>
-                </div>
-              </details>}
-              {canManageStaffingRules && staffing.requiredCleaners !== null && <details className="mt-3 rounded-lg border border-slate-200 p-3">
-                <summary className="cursor-pointer text-sm font-semibold">استثناء لهذه المدرسة</summary>
-                <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_2fr_auto]">
-                  <input aria-label="العدد المطلوب بعد الاستثناء" type="number" min="0" value={exceptions[school.id]?.requiredCleaners ?? String(exception?.requiredCleaners ?? staffing.requiredCleaners)} onChange={(event) => setExceptions((current) => ({ ...current, [school.id]: { requiredCleaners: event.target.value, reason: current[school.id]?.reason ?? exception?.reason ?? '' } }))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-                  <input aria-label="سبب الاستثناء" value={exceptions[school.id]?.reason ?? exception?.reason ?? ''} onChange={(event) => setExceptions((current) => ({ ...current, [school.id]: { requiredCleaners: current[school.id]?.requiredCleaners ?? String(exception?.requiredCleaners ?? staffing.requiredCleaners), reason: event.target.value } }))} placeholder="سبب الاستثناء" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-                  <button type="button" onClick={() => saveException.mutate({ schoolId: school.id, required: exceptions[school.id]?.requiredCleaners ?? String(exception?.requiredCleaners ?? staffing.requiredCleaners), reason: exceptions[school.id]?.reason ?? exception?.reason ?? '' })} disabled={saveException.isPending} className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50">حفظ الاستثناء</button>
-                </div>
-              </details>}
-            </article>)}
-            <TablePagination
-              label="قائمة المدارس المسندة"
-              totalRows={filtered.length}
-              pageSize={TABLE_PAGE_SIZE}
-              currentPage={pagedSchools.currentPage}
-              pageCount={pagedSchools.pageCount}
-              onPageChange={setTablePage}
-              formatNumber={formatNumber}
-            />
+            <TablePagination label="جدول تسكين عمال النظافة" totalRows={filtered.length} pageSize={TABLE_PAGE_SIZE} currentPage={pagedSchools.currentPage} pageCount={pagedSchools.pageCount} onPageChange={setTablePage} formatNumber={formatNumber} />
           </div>
-        )}
+        ) : employeeDirectory.length === 0 ? <p className="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-500">لا توجد عمالة مطابقة للبحث.</p> : <div className="grid min-w-0 gap-3">
+          <div className="table-scroll cleaner-placement-table-scroll" role="region" aria-label="فهرس عمالة النظافة" tabIndex={0}>
+            <table className="cleaner-placement-table cleaner-directory-table cleaner-employee-index-table">
+              <thead><tr><th scope="col">اسم العامل</th><th scope="col">رقم الإقامة</th><th scope="col">اسم المدرسة المسندة</th><th scope="col">الرقم الوزاري</th></tr></thead>
+              <tbody>{pagedDirectory.rows.map(({ employee, school }) => <tr key={employee.id}>
+                <td data-label="اسم العامل"><button type="button" onClick={() => setSelectedEmployeeId(employee.id)} className="font-bold text-brand-800 underline decoration-brand-300 underline-offset-2">{employee.full_name}</button></td>
+                <td data-label="رقم الإقامة">
+                  <span dir="ltr">{revealed[employee.id] ?? '••••••'}</span>
+                  {canRevealResidence && <button type="button" onClick={() => void revealResidence(employee.id)} aria-label={revealed[employee.id] ? `إخفاء إقامة ${employee.full_name}` : `إظهار إقامة ${employee.full_name}`} className="ms-2 rounded p-1 text-brand-700">{revealed[employee.id] ? <EyeOff size={15} /> : <Eye size={15} />}</button>}
+                </td>
+                <td data-label="اسم المدرسة المسندة">{school?.school_name ?? 'غير مسند'}</td>
+                <td data-label="الرقم الوزاري"><span dir="ltr">{school?.ministry_number ?? '—'}</span></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          <TablePagination label="فهرس عمالة النظافة" totalRows={employeeDirectory.length} pageSize={TABLE_PAGE_SIZE} currentPage={pagedDirectory.currentPage} pageCount={pagedDirectory.pageCount} onPageChange={setTablePage} formatNumber={formatNumber} />
+        </div>}
         {message && <p role="status" className="text-sm text-slate-700">{message}</p>}
       </section>
-      <section className="grid items-start gap-4 lg:grid-cols-2">
+      {openSchool && <div className="cleaner-modal-backdrop" role="presentation" onClick={(event) => {
+        if (event.target === event.currentTarget) setOpenSchoolId(null);
+      }}>
+        <section className="cleaner-modal card" role="dialog" aria-modal="true" aria-labelledby="cleaner-assignment-title">
+          <header className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+            <div><h3 id="cleaner-assignment-title" className="text-lg font-bold text-brand-900">{openSchool.school.school_name}</h3><p className="mt-1 text-sm text-slate-500">العمالة المسكنة · الرقم الوزاري {openSchool.school.ministry_number}</p></div>
+            <button type="button" onClick={() => setOpenSchoolId(null)} aria-label="إغلاق البطاقة" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={20} /></button>
+          </header>
+          <div className="grid max-h-[50vh] gap-2 overflow-y-auto py-3">
+            {deleteAssignment.error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">تعذر حذف العامل: {deleteAssignment.error.message}</p>}
+            {openSchoolAssignments.length === 0 ? <p className="rounded-lg bg-slate-50 p-4 text-center text-sm text-slate-500">لا يوجد عمال مسكنون في هذه المدرسة.</p> : openSchoolAssignments.map((assignment) => <div key={assignment.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-slate-100 bg-slate-50 p-3">
+              <div className="min-w-0 flex-1"><p className="truncate font-semibold">{assignment.employee?.full_name ?? assignment.employee_id}</p><p className="mt-1 text-xs text-slate-500">رقم الإقامة: <span dir="ltr">{revealed[assignment.employee_id] ?? (canRevealResidence ? 'جارٍ التحميل…' : '••••••')}</span></p></div>
+              {canRevealResidence && <button type="button" onClick={() => void revealResidence(assignment.employee_id)} aria-label="إظهار أو إخفاء رقم الإقامة" className="rounded p-2 text-brand-700">{revealed[assignment.employee_id] ? <EyeOff size={16} /> : <Eye size={16} />}</button>}
+              {canManage && <button type="button" onClick={() => deleteAssignment.mutate(assignment.id)} disabled={deleteAssignment.isPending} aria-label={`حذف ${assignment.employee?.full_name ?? 'العامل'}`} className="rounded p-2 text-rose-700 disabled:opacity-50"><Trash2 size={16} /></button>}
+            </div>)}
+          </div>
+          {canManage && <form className="grid gap-3 border-t border-slate-100 pt-4" onSubmit={(event) => {
+            event.preventDefault();
+            persistAssignment.mutate({ schoolId: openSchool.school.id, ...newCleaner });
+          }}>
+            <h4 className="font-bold">إضافة عامل مباشرة</h4>
+            {persistAssignment.error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">تعذرت إضافة العامل: {persistAssignment.error.message}</p>}
+            {persistAssignment.isSuccess && <p role="status" className="text-sm text-emerald-800">تمت إضافة العامل وتسكينه.</p>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1 text-sm font-semibold">اسم العامل<input required minLength={2} maxLength={120} value={newCleaner.fullName} onChange={(event) => setNewCleaner((current) => ({ ...current, fullName: event.target.value }))} className="min-w-0 rounded-lg border border-slate-300 px-3 py-2 font-normal" /></label>
+              <label className="grid gap-1 text-sm font-semibold">رقم الإقامة<input required maxLength={30} inputMode="numeric" value={newCleaner.residenceNo} onChange={(event) => setNewCleaner((current) => ({ ...current, residenceNo: event.target.value }))} className="min-w-0 rounded-lg border border-slate-300 px-3 py-2 font-normal" /></label>
+            </div>
+            <button type="submit" disabled={persistAssignment.isPending} className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><Plus size={16} />{persistAssignment.isPending ? 'جارٍ الإضافة…' : 'إضافة العامل وتسـكينه'}</button>
+          </form>}
+        </section>
+      </div>}
+      {selectedEmployee && <div className="cleaner-modal-backdrop" role="presentation" onClick={(event) => {
+        if (event.target === event.currentTarget) setSelectedEmployeeId(null);
+      }}>
+        <section className="cleaner-modal card" role="dialog" aria-modal="true" aria-labelledby="cleaner-profile-title">
+          <header className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+            <div><p className="text-xs font-semibold text-brand-700">البطاقة التعريفية</p><h3 id="cleaner-profile-title" className="mt-1 text-lg font-bold text-brand-900">{selectedEmployee.full_name}</h3></div>
+            <button type="button" onClick={() => setSelectedEmployeeId(null)} aria-label="إغلاق البطاقة" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={20} /></button>
+          </header>
+          <div className="grid gap-4 py-4 sm:grid-cols-2">
+            <p className="text-sm"><span className="block text-xs text-slate-500">رقم الإقامة</span><span dir="ltr">{revealed[selectedEmployee.id] ?? '••••••'}</span>
+              {canRevealResidence && <button type="button" onClick={() => void revealResidence(selectedEmployee.id)} aria-label="إظهار أو إخفاء رقم الإقامة" className="ms-2 rounded p-1 text-brand-700">{revealed[selectedEmployee.id] ? <EyeOff size={15} /> : <Eye size={15} />}</button>}
+            </p>
+            <p className="text-sm"><span className="block text-xs text-slate-500">المدرسة المسندة</span>{selectedEmployeeSchool?.school_name ?? 'غير مسند'}</p>
+            <p className="text-sm"><span className="block text-xs text-slate-500">الرقم الوزاري</span><span dir="ltr">{selectedEmployeeSchool?.ministry_number ?? '—'}</span></p>
+            <p className="text-sm"><span className="block text-xs text-slate-500">حجم المدرسة</span>{selectedEmployeeSchool ? sizeLabel(normalizeSchoolSize(selectedEmployeeSchool.size_source)) : '—'}</p>
+            {selectedEmployeeSchool && <p className="text-sm"><span className="block text-xs text-slate-500">الحي</span>{String(selectedEmployeeSchool.source_fields['الحي'] ?? 'غير محدد')}</p>}
+          </div>
+          {canViewIdImage && <div className="grid gap-3 border-t border-slate-100 pt-4">
+            {selectedEmployee.identity_card_path
+              ? <button type="button" onClick={() => void openIdentityCard()} className="inline-flex items-center justify-center gap-2 rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800"><Eye size={16} />عرض صورة الهوية</button>
+              : <p className="text-sm text-slate-500">لا توجد صورة هوية مضافة.</p>}
+            {showIdentityCard && identityCardUrl && <img src={identityCardUrl} alt={`صورة هوية ${selectedEmployee.full_name}`} className="max-h-72 w-full rounded-xl border border-slate-200 object-contain" />}
+            {canManageEmployeeProfile && <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"><ImagePlus size={16} />{identityCardFile?.name ?? 'إضافة صورة الهوية'}<input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => setIdentityCardFile(event.target.files?.[0] ?? null)} /></label>
+              {identityCardFile && <button type="button" onClick={() => void saveIdentityCard()} disabled={uploadingIdentityCard} className="rounded-lg bg-brand-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{uploadingIdentityCard ? 'جارٍ الحفظ…' : 'حفظ الصورة'}</button>}
+            </div>}
+            {identityCardError && <p role="alert" className="text-sm text-rose-700">{identityCardError}</p>}
+          </div>}
+        </section>
+      </div>}
+      {viewMode === 'placement' && <section className="grid items-start gap-4 lg:grid-cols-2">
         <TotalsTable title="الملخص حسب حجم المدرسة" rows={groupedBySize} formatNumber={formatNumber} />
         <TotalsTable title="الملخص حسب الحي" rows={groupedByNeighborhood} formatNumber={formatNumber} />
-      </section>
+      </section>}
     </div>
   );
 }

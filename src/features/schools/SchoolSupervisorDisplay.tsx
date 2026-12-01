@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { usePermission } from '../../app/permissionContext';
 import { normalizeImportName } from '../../domain/imports';
-import { isKnownGatekeeperName } from '../../domain/supervisorMigration';
+import { isKnownGatekeeperName } from '../../domain/gatekeeperNames';
 
 export function SchoolSupervisorDisplay({
   employeeId,

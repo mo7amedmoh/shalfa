@@ -16,6 +16,7 @@ import type { PlanType } from '../domain/types';
 import { customPlanTypeSchema, type CustomPlanType } from '../domain/customPlans';
 import { canUseReportTools, reportTools } from '../domain/reportTools';
 import { permissionKeys, type PermissionKey } from '../domain/permissions';
+import { usePlanSections } from '../lib/usePlanSections';
 import { adminNavigation, filterNavigation, navigation } from './navigation';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 
@@ -81,9 +82,6 @@ const WorkforcePage = lazy(() =>
 );
 const UnassignedSupervisorSchoolsPage = lazy(() =>
   import('../features/workforce/UnassignedSupervisorSchoolsPage').then((module) => ({ default: module.UnassignedSupervisorSchoolsPage })),
-);
-const SupervisorMigrationPage = lazy(() =>
-  import('../features/workforce/SupervisorMigrationPage').then((module) => ({ default: module.SupervisorMigrationPage })),
 );
 const RewardsPage = lazy(() =>
   import('../features/rewards/RewardsPage').then((module) => ({ default: module.RewardsPage })),
@@ -204,6 +202,7 @@ function AppShell({
   const grantedPermissions = usePermissions(permissionKeys);
   const canAccessReportTools = canUseReportTools(grantedPermissions);
   const canManageTicketAnalysis = usePermission('tools.ticket_analysis');
+  const planSections = usePlanSections();
   const customTypes = useQuery({
     queryKey: ['custom-plan-types'],
     queryFn: async () => {
@@ -216,8 +215,8 @@ function AppShell({
     enabled: Boolean(profile),
   });
   const visibleNavigation = useMemo(
-    () => filterNavigation(navigation, grantedPermissions, customTypes.data ?? []),
-    [customTypes.data, grantedPermissions],
+    () => filterNavigation(navigation, grantedPermissions, customTypes.data ?? [], planSections.data ?? []),
+    [customTypes.data, grantedPermissions, planSections.data],
   );
   const visibleAdminNavigation = adminNavigation.filter((item) => grantedPermissions.has(item.permission!));
   const preferences = useQuery({
@@ -233,7 +232,6 @@ function AppShell({
       if (found) return found.label;
     }
     if (location.pathname.startsWith('/general-plans/')) return 'الخطة العامة';
-    if (location.pathname === '/workforce/supervisor-migration') return 'ترحيل المشرفين من الشيت';
     if (location.pathname.startsWith('/plans/')) return 'الخطط الشهرية';
     if (location.pathname.startsWith('/kpi/')) return 'مؤشرات الأداء';
     if (location.pathname.startsWith('/placement/')) return 'أعمال إدارية';
@@ -382,6 +380,7 @@ function AppShell({
         </header>
         {syncNotice && <div role="status" className="bg-emerald-50 px-4 py-2 text-center text-xs text-emerald-900">{syncNotice}</div>}
         {preferences.error && <div role="alert" className="bg-rose-50 px-4 py-2 text-center text-sm text-rose-800">تعذر تحميل تفضيلات العرض؛ تُستخدم القيم الافتراضية مؤقتاً.</div>}
+        {planSections.error && <div role="alert" className="bg-rose-50 px-4 py-2 text-center text-sm text-rose-800">تعذر تحميل حالة أقسام الخطط: {planSections.error.message}</div>}
         <main className="content-wrap">
           <Suspense fallback={<div role="status" className="card p-8 text-center text-slate-500">جارٍ تحميل الصفحة…</div>}>
             <Routes>
@@ -401,7 +400,6 @@ function AppShell({
               <Route path="/plans/custom/:typeId" element={<RequirePermission permission="plans.view"><CustomPlanPage /></RequirePermission>} />
               <Route path="/workforce" element={<RequirePermission permission="workforce.view"><WorkforcePage profile={profile} /></RequirePermission>} />
               <Route path="/workforce/unassigned-schools" element={<RequirePermission permission="workforce.view"><UnassignedSupervisorSchoolsPage /></RequirePermission>} />
-              <Route path="/workforce/supervisor-migration" element={<RequirePermission permission="workforce.assign_schools"><SupervisorMigrationPage /></RequirePermission>} />
               <Route path="/placement/cleaners" element={<RequirePermission permission="placement.cleaners.view"><CleanerPlacementPage profile={profile} /></RequirePermission>} />
               <Route path="/placement/attendance" element={<RequirePermission permission="attendance.view"><AttendancePage /></RequirePermission>} />
               <Route path="/placement/gatekeepers" element={<RequirePermission permission="placement.gatekeepers.view"><GatekeeperPlacementPage profile={profile} /></RequirePermission>} />
@@ -424,7 +422,7 @@ function AppShell({
               <Route path="/admin/settings/school-cleanup" element={<RequirePermission permission="schools.cleanup"><SchoolCleanupPage /></RequirePermission>} />
               <Route path="/admin/settings/users" element={<RequirePermission permission="users.manage"><AdminUsersPage /></RequirePermission>} />
               <Route path="/admin/settings/roles" element={<RequirePermission permission="users.manage"><RolePermissionsPage /></RequirePermission>} />
-              <Route path="/settings/plans" element={<RequirePermission permission="plans.manage_types">{profile ? <PlanManagementPage profile={profile} /> : <Navigate to="/" replace />}</RequirePermission>} />
+              <Route path="/settings/plans" element={<RequirePermission permission="plans.view">{profile ? <PlanManagementPage profile={profile} /> : <Navigate to="/" replace />}</RequirePermission>} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Suspense>

@@ -3,6 +3,7 @@ import {
   LayoutDashboard, Settings2, Users, Package,
 } from 'lucide-react';
 import { buildCustomMenu, type CustomPlanType } from '../domain/customPlans';
+import { isPlanTypeSectionActive, type PlanSection } from '../domain/planSections';
 import type { PermissionKey } from '../domain/permissions';
 
 export type NavigationLink = { label: string; path: string; permission: PermissionKey };
@@ -47,7 +48,6 @@ export const navigation: NavigationEntry[] = [
   },
   { label: 'المباني المدرسية', path: '/schools', icon: Building2, permission: 'schools.view' },
   { label: 'القوى العاملة', path: '/workforce', icon: Users, permission: 'workforce.view' },
-  { label: 'ترحيل المشرفين من الشيت', path: '/workforce/supervisor-migration', icon: Users, permission: 'workforce.assign_schools' },
   {
     label: 'المخزون',
     icon: Package,
@@ -83,11 +83,21 @@ export function filterNavigation(
   entries: readonly NavigationEntry[],
   grantedPermissions: ReadonlySet<PermissionKey>,
   customTypes: readonly CustomPlanType[] = [],
+  planSections: readonly PlanSection[] = [],
 ): NavigationEntry[] {
   return entries.flatMap((item) => {
     if (item.path) return grantedPermissions.has(item.permission!) ? [item] : [];
-    const children = (item.children ?? []).filter((child) => grantedPermissions.has(child.permission));
     const group = item.label === 'الخطط الشهرية' ? 'monthly' : item.label === 'الخطط العامة' ? 'general' : null;
+    const children = (item.children ?? []).filter((child) => {
+      if (!grantedPermissions.has(child.permission)) return false;
+      if (group === 'monthly' && child.path.startsWith('/plans/') && child.path !== '/plans/report') {
+        return isPlanTypeSectionActive(group, child.path.slice('/plans/'.length), planSections);
+      }
+      if (group === 'general' && child.path.startsWith('/general-plans/')) {
+        return isPlanTypeSectionActive(group, child.path.slice('/general-plans/'.length), planSections);
+      }
+      return true;
+    });
     if (group) {
       children.push(...buildCustomMenu([...customTypes], group)
         .map(({ label, path }) => ({ label, path, permission: 'plans.view' as const }))
@@ -99,5 +109,6 @@ export function filterNavigation(
 
 export const adminNavigation: NavigationEntry[] = [
   { label: 'الإعدادات', path: '/admin/settings', icon: Settings2, permission: 'settings.view' },
+  { label: 'الخطط الظاهرة', path: '/settings/plans', icon: ClipboardCheck, permission: 'plans.view' },
   { label: 'سجل التدقيق', path: '/admin/audit', icon: FileText, permission: 'audit.view' },
 ];

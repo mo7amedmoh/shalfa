@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { normalizeImportName, resolvePlanPerson } from '../../domain/imports';
 import { matchPlanSchoolsByMinistryNumbers } from '../../domain/plans';
-import { isKnownGatekeeperName } from '../../domain/supervisorMigration';
+import { isKnownGatekeeperName } from '../../domain/gatekeeperNames';
 import { isSupervisorEligibleEmployee } from '../../domain/workforce';
 import {
   schedulePlan,

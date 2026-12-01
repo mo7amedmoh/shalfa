@@ -13,6 +13,9 @@ import { usePermission } from '../../app/permissionContext';
 import type { UserProfile } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
+import { loadActivePlanIds } from '../../lib/activePlanIds';
+import { usePlanSections } from '../../lib/usePlanSections';
+import { planSectionStatusKey, type PlanSection } from '../../domain/planSections';
 import { ImportWizardLauncher } from '../imports/ImportWizard';
 import { GeneralPlanBulkUpdates } from './GeneralPlanBulkUpdates';
 
@@ -67,16 +70,22 @@ async function loadCandidates(): Promise<CandidateData> {
   return { schools: z.array(sourceSchoolSchema).parse(schoolsResult.data), eligibility };
 }
 
-async function loadGeneralRows(type: GeneralPlanType): Promise<GeneralRow[]> {
+async function loadGeneralRows(type: GeneralPlanType, sections: readonly PlanSection[]): Promise<GeneralRow[]> {
   if (!supabase) return [];
+  const activePlanIds = await loadActivePlanIds('general_plans', sections);
+  if (!activePlanIds.length) return [];
   const dbType = type === 'sewage_waste' ? 'sewage_removal' : type;
-  const { data: plans, error: plansError } = await supabase.from('general_plans').select(APP_SCHEMA_SELECT.generalPlanId).eq('plan_type', dbType).eq('is_active', true);
+  const { data: plans, error: plansError } = await supabase.from('general_plans')
+    .select(APP_SCHEMA_SELECT.generalPlanId)
+    .in('id', activePlanIds)
+    .eq('plan_type', dbType);
   if (plansError) throw plansError;
-  if (!plans.length) return [];
+  const planIds = plans.map(({ id }) => id);
+  if (!planIds.length) return [];
   const { data, error } = await supabase
     .from('general_plan_rows')
     .select(APP_SCHEMA_SELECT.generalPlanRows)
-    .in('plan_id', plans.map(({ id }) => id))
+    .in('plan_id', planIds)
     .order('planned_date', { ascending: false });
   if (error) throw error;
   return z.array(rowSchema).parse(data).map((row) => ({
@@ -98,11 +107,17 @@ export function GeneralPlansPage({ profile }: { profile: UserProfile | null }) {
   const [exportingPlan, setExportingPlan] = useState(false);
   const [search, setSearch] = useState('');
   const [message, setMessage] = useState('');
+  const planSections = usePlanSections();
+  const sections = planSections.data ?? [];
+  const sectionStatus = planSectionStatusKey(sections);
   const schools = useQuery({ queryKey: ['schools-for-general-plans'], queryFn: loadCandidates, enabled: Boolean(planType) });
   const rows = useQuery({
-    queryKey: ['general-plan-rows', planType],
-    queryFn: () => planType ? loadGeneralRows(planType) : Promise.resolve([]),
-    enabled: Boolean(planType),
+    queryKey: ['general-plan-rows', planType, sectionStatus],
+    queryFn: () => {
+      if (planSections.error) throw planSections.error;
+      return planType ? loadGeneralRows(planType, sections) : Promise.resolve([]);
+    },
+    enabled: Boolean(planType) && !planSections.isLoading,
   });
   useEffect(() => setSelectedRowIds([]), [planType]);
   const canManage = usePermission('plans.create_delete');

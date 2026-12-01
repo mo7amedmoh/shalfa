@@ -21,6 +21,8 @@ import { exportReportPdf } from '../../lib/reportPdf';
 import { excludeIneligibleSupervisor } from '../../domain/schoolSupervisors';
 import { isSupervisorEligibleEmployee } from '../../domain/workforce';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
+import { isPlanTypeSectionActive, planSectionStatusKey, type PlanSection } from '../../domain/planSections';
+import { usePlanSections } from '../../lib/usePlanSections';
 import { useReportData } from './reportData';
 import { defaultReportLayout, getReportLayout, normalizeReportLayout, reportSections, type ReportLayoutItem } from './reportSections';
 
@@ -48,8 +50,8 @@ const axes = [
   { value: 'maintenance', label: 'الصيانة والتكييف' }, { value: 'cleaning', label: 'النظافة' },
   { value: 'elevators', label: 'المصاعد' }, { value: 'security_safety', label: 'الأمن والسلامة' },
 ] as const;
-const axisOptions: Array<{ value: ReportAxisFilter; label: string }> = [{ value: 'all', label: 'جميع الخدمات' }, ...axes];
 const EMPTY_ROWS: ReportPlanRow[] = [];
+const EMPTY_SECTIONS: PlanSection[] = [];
 
 function monthNow() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`; }
 function todayLocal() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; }
@@ -68,11 +70,12 @@ function reportActionFilter(value: string | null): ReportActionFilter {
   return value === 'late-visits' || value === 'visit-no-report' || value === 'below-expected' ? value : null;
 }
 
-async function fetchMonthRows(month: string): Promise<ReportPlanRow[]> {
+async function fetchMonthRows(month: string, sections: readonly PlanSection[]): Promise<ReportPlanRow[]> {
   if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
   const { data: plansData, error: plansError } = await supabase.from('monthly_plans').select(APP_SCHEMA_SELECT.monthlyReportPlanHeaders).eq('month', `${month}-01`).eq('is_active', true);
   if (plansError) throw plansError;
-  const plans = z.array(planHeaderSchema).parse(plansData);
+  const plans = z.array(planHeaderSchema).parse(plansData)
+    .filter((plan) => isPlanTypeSectionActive('monthly', plan.plan_type, sections));
   if (!plans.length) return [];
   const rawRows = await fetchAllPages((from, to) => supabase!.from('monthly_plan_rows')
     .select(APP_SCHEMA_SELECT.monthlyReportPlanRows)
@@ -135,8 +138,11 @@ async function fetchMonthRows(month: string): Promise<ReportPlanRow[]> {
     };
   });
 }
-async function loadReport(month: string): Promise<LoadedReport> {
-  const [current, previous] = await Promise.all([fetchMonthRows(month), fetchMonthRows(previousMonth(month))]);
+async function loadReport(month: string, sections: readonly PlanSection[]): Promise<LoadedReport> {
+  const [current, previous] = await Promise.all([
+    fetchMonthRows(month, sections),
+    fetchMonthRows(previousMonth(month), sections),
+  ]);
   return { current, previous };
 }
 async function exportWorkbook(view: ReturnType<typeof buildPlanReportView>) {
@@ -149,6 +155,13 @@ async function exportWorkbook(view: ReturnType<typeof buildPlanReportView>) {
 
 export function MonthlyReportPage({ fixture }: { fixture?: LoadedReport } = {}) {
   const { formatNumber } = useDisplayFormat();
+  const planSections = usePlanSections();
+  const sections = planSections.data ?? EMPTY_SECTIONS;
+  const sectionStatus = planSectionStatusKey(sections);
+  const axisOptions: Array<{ value: ReportAxisFilter; label: string }> = [
+    { value: 'all', label: 'جميع الخدمات' },
+    ...axes.filter(({ value }) => isPlanTypeSectionActive('monthly', value, sections)),
+  ];
   const [searchParams] = useSearchParams();
   const [month, setMonth] = useState(() => initialReportMonth(searchParams.get('month')));
   const [asOf, setAsOf] = useState(todayLocal);
@@ -163,17 +176,29 @@ export function MonthlyReportPage({ fixture }: { fixture?: LoadedReport } = {}) 
   const [layout, setLayout] = useState<ReportLayoutItem[]>([...defaultReportLayout]);
   const [draftLayout, setDraftLayout] = useState<ReportLayoutItem[]>([...defaultReportLayout]);
   const [customizing, setCustomizing] = useState(false);
-  const report = useQuery({ queryKey: ['monthly-report', month, Boolean(fixture)], queryFn: () => fixture ?? loadReport(month) });
+  const effectiveAxis = axis !== 'all' && !isPlanTypeSectionActive('monthly', axis, sections) ? 'all' : axis;
+  const report = useQuery({
+    queryKey: ['monthly-report', month, Boolean(fixture), sectionStatus],
+    queryFn: () => {
+      if (planSections.error && !fixture) throw planSections.error;
+      return fixture ?? loadReport(month, sections);
+    },
+    enabled: Boolean(fixture) || !planSections.isLoading,
+  });
   const rows = report.data?.current ?? EMPTY_ROWS;
+  const visibleRows = useMemo(
+    () => rows.filter((row) => isPlanTypeSectionActive('monthly', row.planType, sections)),
+    [rows, sections],
+  );
   const filtered = useMemo(() => filterPlanReportActionRows(
-    filterPlanReportRows(rows, { month, axis, engineerId, supervisorId, neighbourhood }),
+    filterPlanReportRows(visibleRows, { month, axis: effectiveAxis, engineerId, supervisorId, neighbourhood }),
     actionFilter,
     asOf,
-  ), [rows, month, axis, engineerId, supervisorId, neighbourhood, actionFilter, asOf]);
+  ), [visibleRows, month, effectiveAxis, engineerId, supervisorId, neighbourhood, actionFilter, asOf]);
   const previous = useMemo(() => actionFilter
     ? []
-    : filterPlanReportRows(report.data?.previous ?? [], { month: previousMonth(month), axis, engineerId, supervisorId, neighbourhood }),
-  [report.data, month, axis, engineerId, supervisorId, neighbourhood, actionFilter]);
+    : filterPlanReportRows((report.data?.previous ?? []).filter((row) => isPlanTypeSectionActive('monthly', row.planType, sections)), { month: previousMonth(month), axis: effectiveAxis, engineerId, supervisorId, neighbourhood }),
+  [report.data, month, effectiveAxis, engineerId, supervisorId, neighbourhood, actionFilter, sections]);
   const view = useMemo(() => buildPlanReportView(filtered, month, asOf, previous), [filtered, month, asOf, previous]);
   const data = useReportData(view, filtered, month, asOf, formatNumber);
   useEffect(() => {
@@ -196,11 +221,11 @@ export function MonthlyReportPage({ fixture }: { fixture?: LoadedReport } = {}) 
     element.style.setProperty('--report-print-scale', String(scale));
     element.style.setProperty('--report-print-height', `${height}px`);
   }, [data]);
-  const engineers = uniqueOptions(rows, 'engineerId', 'engineerName');
-  const supervisors = uniqueOptions(rows.filter((row) => row.planType === 'maintenance'), 'supervisorId', 'supervisorName');
-  const neighbourhoods = [...new Set(rows.map((row) => row.neighbourhood))].sort((a, b) => a.localeCompare(b, 'ar'));
+  const engineers = uniqueOptions(visibleRows, 'engineerId', 'engineerName');
+  const supervisors = uniqueOptions(visibleRows.filter((row) => row.planType === 'maintenance'), 'supervisorId', 'supervisorName');
+  const neighbourhoods = [...new Set(visibleRows.map((row) => row.neighbourhood))].sort((a, b) => a.localeCompare(b, 'ar'));
   return <div className="monthly-report-print report-shell min-w-0" dir="rtl">
-    <FilterBar {...{ month, setMonth, asOf, setAsOf, axis, setAxis, engineerId, setEngineerId, supervisorId, setSupervisorId, neighbourhood, setNeighbourhood, engineers, supervisors, neighbourhoods }} onExcel={() => void exportWorkbook(view)} onPrint={() => window.print()} onCustomize={() => { setDraftLayout(layout); setCustomizing(true); }} onPdf={() => {
+    <FilterBar {...{ month, setMonth, asOf, setAsOf, axis: effectiveAxis, setAxis, axisOptions, engineerId, setEngineerId, supervisorId, setSupervisorId, neighbourhood, setNeighbourhood, engineers, supervisors, neighbourhoods }} onExcel={() => void exportWorkbook(view)} onPrint={() => window.print()} onCustomize={() => { setDraftLayout(layout); setCustomizing(true); }} onPdf={() => {
       if (!reportElementRef.current || isExporting) return;
       setIsExporting(true);
       setPdfError('');
@@ -246,8 +271,8 @@ function uniqueOptions(rows: ReportPlanRow[], idKey: 'engineerId' | 'supervisorI
       return [id, { id, name: row[nameKey] ?? 'غير محدد' }] as const;
     })).values()].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
-function FilterBar(p: { month: string; setMonth: (value: string) => void; asOf: string; setAsOf: (value: string) => void; axis: ReportAxisFilter; setAxis: (value: ReportAxisFilter) => void; engineerId: string; setEngineerId: (value: string) => void; supervisorId: string; setSupervisorId: (value: string) => void; neighbourhood: string; setNeighbourhood: (value: string) => void; engineers: { id: string; name: string }[]; supervisors: { id: string; name: string }[]; neighbourhoods: string[]; onExcel: () => void; onPrint: () => void; onCustomize: () => void; onPdf: () => void; isExporting: boolean }) {
-  return <section className="no-print report-filter-bar"><label>الشهر<input type="month" value={p.month} onChange={(event) => p.setMonth(event.target.value)} /></label><label>كما في<input type="date" value={p.asOf} onChange={(event) => p.setAsOf(event.target.value)} /></label><Select label="الخدمة" value={p.axis} options={axisOptions} onChange={(value) => p.setAxis(value as ReportAxisFilter)} /><Select label="المهندس" value={p.engineerId} options={p.engineers.map((item) => ({ value: item.id, label: item.name }))} onChange={p.setEngineerId} empty="كل المهندسين" /><Select label="المشرف" value={p.supervisorId} options={p.supervisors.map((item) => ({ value: item.id, label: item.name }))} onChange={p.setSupervisorId} empty="كل المشرفين" /><Select label="الحي" value={p.neighbourhood} options={p.neighbourhoods.map((item) => ({ value: item, label: item }))} onChange={p.setNeighbourhood} empty="كل الأحياء" /><div className="filter-actions"><button type="button" onClick={p.onCustomize}><Settings size={15} /> تخصيص التقرير</button><button type="button" onClick={p.onExcel}><Download size={15} /> Excel</button><button type="button" className="primary" disabled={p.isExporting} onClick={p.onPdf}><Download size={15} /> {p.isExporting ? 'جارٍ التصدير…' : 'تصدير PDF'}</button><button type="button" onClick={p.onPrint}><Printer size={15} /> طباعة</button></div></section>;
+function FilterBar(p: { month: string; setMonth: (value: string) => void; asOf: string; setAsOf: (value: string) => void; axis: ReportAxisFilter; setAxis: (value: ReportAxisFilter) => void; axisOptions: Array<{ value: ReportAxisFilter; label: string }>; engineerId: string; setEngineerId: (value: string) => void; supervisorId: string; setSupervisorId: (value: string) => void; neighbourhood: string; setNeighbourhood: (value: string) => void; engineers: { id: string; name: string }[]; supervisors: { id: string; name: string }[]; neighbourhoods: string[]; onExcel: () => void; onPrint: () => void; onCustomize: () => void; onPdf: () => void; isExporting: boolean }) {
+  return <section className="no-print report-filter-bar"><label>الشهر<input type="month" value={p.month} onChange={(event) => p.setMonth(event.target.value)} /></label><label>كما في<input type="date" value={p.asOf} onChange={(event) => p.setAsOf(event.target.value)} /></label><Select label="الخدمة" value={p.axis} options={p.axisOptions} onChange={(value) => p.setAxis(value as ReportAxisFilter)} /><Select label="المهندس" value={p.engineerId} options={p.engineers.map((item) => ({ value: item.id, label: item.name }))} onChange={p.setEngineerId} empty="كل المهندسين" /><Select label="المشرف" value={p.supervisorId} options={p.supervisors.map((item) => ({ value: item.id, label: item.name }))} onChange={p.setSupervisorId} empty="كل المشرفين" /><Select label="الحي" value={p.neighbourhood} options={p.neighbourhoods.map((item) => ({ value: item, label: item }))} onChange={p.setNeighbourhood} empty="كل الأحياء" /><div className="filter-actions"><button type="button" onClick={p.onCustomize}><Settings size={15} /> تخصيص التقرير</button><button type="button" onClick={p.onExcel}><Download size={15} /> Excel</button><button type="button" className="primary" disabled={p.isExporting} onClick={p.onPdf}><Download size={15} /> {p.isExporting ? 'جارٍ التصدير…' : 'تصدير PDF'}</button><button type="button" onClick={p.onPrint}><Printer size={15} /> طباعة</button></div></section>;
 }
 function Select({ label, value, options, onChange, empty }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void; empty?: string }) { return <label>{label}<select value={value} onChange={(event) => onChange(event.target.value)}>{empty && <option value="">{empty}</option>}{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>; }
 function ReportCustomization({ layout, setLayout, onClose, onSave }: { layout: ReportLayoutItem[]; setLayout: (value: ReportLayoutItem[]) => void; onClose: () => void; onSave: () => Promise<void> }) {

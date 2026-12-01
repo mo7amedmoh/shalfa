@@ -19,7 +19,7 @@ describe('normalizePreferences', () => {
       numerals: 'arabic_indic',
       date_format: 'yyyy/mm/dd',
       rows_per_page: 50,
-      cleaner_placement_view: 'editable',
+      cleaner_placement_view: 'placement',
     });
   });
 
@@ -29,7 +29,16 @@ describe('normalizePreferences', () => {
       date_format: 'dd/mm/yyyy',
       rows_per_page: 25,
       cleaner_placement_view: 'compact',
-    })).toMatchObject({ cleaner_placement_view: 'compact' });
+    })).toMatchObject({ cleaner_placement_view: 'placement' });
+  });
+
+  it('preserves the cleaner index view', () => {
+    expect(normalizePreferences({
+      numerals: 'latin',
+      date_format: 'dd/mm/yyyy',
+      rows_per_page: 25,
+      cleaner_placement_view: 'index',
+    })).toMatchObject({ cleaner_placement_view: 'index' });
   });
 
   it('rejects invalid persisted page sizes', () => {

@@ -13,7 +13,9 @@ import type { UserProfile } from '../../lib/auth';
 import { useDisplayFormat } from '../../app/useDisplayFormat';
 import { usePermission, usePermissions } from '../../app/permissionContext';
 import { permissionKeys } from '../../domain/permissions';
+import { activePlanTypes } from '../../domain/planSections';
 import { loadDashboardCardSettings } from '../../lib/dashboardCards';
+import { usePlanSections } from '../../lib/usePlanSections';
 import { InventoryShortageCard } from '../inventory/InventoryShortageCard';
 import { useDashboardData } from './useDashboardData';
 
@@ -100,7 +102,12 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
   const [filtersOpen, setFiltersOpen] = useState(() => window.matchMedia('(min-width: 640px)').matches);
   const month = validMonth(searchParams.get('month'));
   const supervisorId = searchParams.get('supervisor') ?? '';
-  const serviceType = validService(searchParams.get('service'));
+  const planSections = usePlanSections();
+  const visibleServiceOrder = activePlanTypes('monthly', serviceOrder, planSections.data ?? []);
+  const requestedServiceType = validService(searchParams.get('service'));
+  const serviceType = requestedServiceType !== 'all' && !visibleServiceOrder.includes(requestedServiceType)
+    ? 'all'
+    : requestedServiceType;
   const dashboard = useDashboardData(profile, { month, supervisorId, serviceType });
   const cardSettings = useQuery({
     queryKey: ['dashboard-card-settings'],
@@ -338,7 +345,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
                 className="dashboard-filter"
               >
                 <option value="all">كل الخدمات</option>
-                {serviceOrder.map((type) => <option key={type} value={type}>{serviceLabels[type]}</option>)}
+                {visibleServiceOrder.map((type) => <option key={type} value={type}>{serviceLabels[type]}</option>)}
               </select>
             </label>
             <button type="button" onClick={resetFilters} className="dashboard-filter-reset">
@@ -537,7 +544,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
         <div className="dashboard-stagger dashboard-service-grid">
         {dashboard.plansLoading ? <CardSkeleton /> : dashboard.plansError
           ? <CardError title="تعذر تحميل تقدم الخدمات" message={dashboard.plansError.message} />
-          : serviceOrder.filter((type) => serviceType === 'all' || type === serviceType).map((type) => {
+          : visibleServiceOrder.filter((type) => serviceType === 'all' || type === serviceType).map((type) => {
           const progress = serviceProgress.get(type);
           if (!progress || !progress.planned) {
             return (

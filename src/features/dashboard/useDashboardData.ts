@@ -20,6 +20,9 @@ import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
 import { excludeIneligibleSupervisor, resolvePlanSupervisor } from '../../domain/schoolSupervisors';
 import { isSupervisorEligibleEmployee } from '../../domain/workforce';
+import { planSectionStatusKey, type PlanSection } from '../../domain/planSections';
+import { loadActivePlanIds } from '../../lib/activePlanIds';
+import { usePlanSections } from '../../lib/usePlanSections';
 
 const planTypeSchema = z.enum(['maintenance', 'cleaning', 'security_safety', 'elevators']);
 const planHeaderSchema = z.object({
@@ -185,10 +188,13 @@ function previousMonth(month: string): string {
   return date.toISOString().slice(0, 7);
 }
 
-async function loadPlanRows(month: string): Promise<DashboardPlanRow[]> {
+async function loadPlanRows(month: string, sections: readonly PlanSection[]): Promise<DashboardPlanRow[]> {
   if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
+  const activePlanIds = await loadActivePlanIds('monthly_plans', sections);
+  if (!activePlanIds.length) return [];
   const { data: plansData, error } = await supabase.from('monthly_plans')
     .select('id,plan_type,late_by_planned_date')
+    .in('id', activePlanIds)
     .eq('month', `${month}-01`)
     .eq('is_active', true);
   if (error) throw error;
@@ -460,10 +466,16 @@ export function useDashboardData(profile: UserProfile | null, filters: Dashboard
   const permissionFingerprint = [...permissions].sort().join(',');
   const month = filters.month;
   const asOf = asOfForMonth(month);
+  const planSections = usePlanSections();
+  const sections = planSections.data ?? [];
+  const sectionStatus = planSectionStatusKey(sections);
   const plans = useQuery({
-    queryKey: ['dashboard-plan-rows', profile?.id, permissionFingerprint, month],
-    queryFn: () => loadPlanRows(month),
-    enabled: access.plans,
+    queryKey: ['dashboard-plan-rows', profile?.id, permissionFingerprint, month, sectionStatus],
+    queryFn: () => {
+      if (planSections.error) throw planSections.error;
+      return loadPlanRows(month, sections);
+    },
+    enabled: access.plans && !planSections.isLoading,
     staleTime: 60_000,
   });
   const staffing = useQuery({
@@ -590,8 +602,8 @@ export function useDashboardData(profile: UserProfile | null, filters: Dashboard
     latestKpi: access.kpi ? latestKpi.data ?? null : null,
     recentActivity: access.activity ? activity.data ?? [] : [],
     lateItems: access.reportFollowerView ? lateItems : [],
-    plansLoading: access.plans && plans.isLoading,
-    plansError: plans.error,
+    plansLoading: access.plans && (plans.isLoading || planSections.isLoading),
+    plansError: plans.error ?? planSections.error,
     staffingLoading: access.staffing && staffing.isLoading,
     staffingError: staffing.error,
     syncTimeLoading: access.syncTime && syncTime.isLoading,

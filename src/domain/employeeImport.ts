@@ -19,6 +19,12 @@ export type EmployeeImportRow = {
   decision_employee_id?: string;
 };
 
+export type EmployeeImportDuplicateKey = {
+  key: 'employee_no' | 'residence_no';
+  label: string;
+  otherRows: Array<{ row: number; employeeName: string }>;
+};
+
 export const employeeImportColumnDefinitions = [
   { key: 'full_name', label: 'الاسم', aliases: ['الاسم', 'اسم الموظف', 'اسم', 'Full Name', 'Name'], required: true },
   { key: 'employee_no', label: 'الرقم الوظيفي', aliases: ['الرقم الوظيفي', 'رقم الموظف', 'Employee No', 'Employee Number'] },
@@ -69,17 +75,33 @@ export function suggestEmployeeImportColumnMap(headers: string[]): EmployeeImpor
   })) as EmployeeImportColumnMap;
 }
 
+function normalizeEmployeeCategoryText(value: string): string {
+  return value
+    .normalize('NFKC')
+    .trim()
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ')
+    .toLocaleLowerCase();
+}
+
 function categoryFromArabic(value: string): string | null {
-  const normalized = value.trim().replace(/تكيف/g, 'تكييف');
-  if (employeeCategorySchema.safeParse(normalized).success) return normalized;
-  if (/حارس/.test(normalized)) return 'gatekeeper';
-  if (/مشرف/.test(normalized)) return 'supervisor';
-  if (/كهرب|سباك|مبلط|دهان|نجار|بلاط|مكيف|تكييف|اعمال مدنيه/.test(normalized)) return 'technician';
-  if (/مهندس/.test(normalized)) return 'engineer';
-  if (/إداري|اداري/.test(normalized)) return 'admin_staff';
-  if (/سائق/.test(normalized)) return 'driver';
-  if (/عامل نظافة|نظافة|تنظيف/.test(normalized)) return 'cleaner';
-  return normalized || null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const canonical = trimmed.toLocaleLowerCase();
+  if (employeeCategorySchema.safeParse(canonical).success) return canonical;
+
+  const normalized = normalizeEmployeeCategoryText(trimmed);
+  if (/^(حارس|حراس|بواب)/.test(normalized)) return 'gatekeeper';
+  if (/^مشرف/.test(normalized)) return 'supervisor';
+  if (/^مهندس/.test(normalized)) return 'engineer';
+  if (/^(اداري|موظف اداري|شؤون اداريه)/.test(normalized)) return 'admin_staff';
+  if (/^(سائق|سواق)/.test(normalized)) return 'driver';
+  if (/^(عامل(?:ه|ات|ون|ين)?|عمال).*(نظافه|تنظيف)|^(منظف|نظافه|تنظيف)/.test(normalized)) return 'cleaner';
+  if (/^فني/.test(normalized) || /كهرب|سباك|مبلط|دهان|نجار|بلاط|مكيف|تكييف|اعمال مدنيه/.test(normalized)) return 'technician';
+  return trimmed;
 }
 
 function statusFromArabic(value: string): string | null {
@@ -94,6 +116,43 @@ function statusFromArabic(value: string): string | null {
 function dateValue(value: string): string | null {
   if (!value) return null;
   return parseImportDate(value) ?? value;
+}
+
+function normalizeImportDigits(value: string): string {
+  return value.replace(/[٠-٩۰-۹]/g, (digit) => {
+    const code = digit.charCodeAt(0);
+    return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+  });
+}
+
+export function findDuplicateEmployeeImportKeys(
+  rows: readonly EmployeeImportRow[],
+  rowNumber: number,
+): EmployeeImportDuplicateKey[] {
+  const current = rows[rowNumber - 1];
+  if (!current) return [];
+
+  const duplicateKeys: EmployeeImportDuplicateKey[] = [];
+  const employeeNo = current.employee_no?.trim();
+  if (employeeNo) {
+    const otherRows = rows.flatMap((row, index) =>
+      index !== rowNumber - 1 && row.employee_no?.trim() === employeeNo
+        ? [{ row: index + 1, employeeName: row.full_name || 'اسم غير متوفر' }]
+        : []);
+    if (otherRows.length) duplicateKeys.push({ key: 'employee_no', label: 'الرقم الوظيفي', otherRows });
+  }
+
+  const residenceNo = normalizeImportDigits(current.residence_no?.trim() ?? '');
+  if (/^[0-9]{10}$/.test(residenceNo)) {
+    const otherRows = rows.flatMap((row, index) =>
+      index !== rowNumber - 1
+        && normalizeImportDigits(row.residence_no?.trim() ?? '') === residenceNo
+        ? [{ row: index + 1, employeeName: row.full_name || 'اسم غير متوفر' }]
+        : []);
+    if (otherRows.length) duplicateKeys.push({ key: 'residence_no', label: 'رقم الإقامة', otherRows });
+  }
+
+  return duplicateKeys;
 }
 
 export function parseEmployeeImportRows(

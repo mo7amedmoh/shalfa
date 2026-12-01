@@ -70,7 +70,7 @@ async function loadCandidates(): Promise<CandidateData> {
 async function loadGeneralRows(type: GeneralPlanType): Promise<GeneralRow[]> {
   if (!supabase) return [];
   const dbType = type === 'sewage_waste' ? 'sewage_removal' : type;
-  const { data: plans, error: plansError } = await supabase.from('general_plans').select(APP_SCHEMA_SELECT.generalPlanId).eq('plan_type', dbType);
+  const { data: plans, error: plansError } = await supabase.from('general_plans').select(APP_SCHEMA_SELECT.generalPlanId).eq('plan_type', dbType).eq('is_active', true);
   if (plansError) throw plansError;
   if (!plans.length) return [];
   const { data, error } = await supabase
@@ -137,9 +137,10 @@ export function GeneralPlansPage({ profile }: { profile: UserProfile | null }) {
       if (selectedIds.length === 0 || selectedIds.some((id) => !eligibleIds.includes(id))) throw new Error('اختر مدرسة مؤهلة واحدة على الأقل.');
       const { data: plan, error: planError } = await supabase.from('general_plans')
         .upsert({ plan_type: planType === 'sewage_waste' ? 'sewage_removal' : planType, year: Number(plannedDate.slice(0, 4)) }, { onConflict: 'plan_type,year' })
-        .select(APP_SCHEMA_SELECT.id)
+        .select('id,is_active')
         .single();
       if (planError) throw planError;
+      if (!plan.is_active) throw new Error('الخطة غير مفعّلة ولا يمكن إضافة سجلات إليها.');
       const { error } = await supabase.from('general_plan_rows').insert(
         selectedIds.map((schoolId) => ({
           plan_id: plan.id,

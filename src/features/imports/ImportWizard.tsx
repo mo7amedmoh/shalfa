@@ -687,8 +687,9 @@ function ImportWizard({ target, profile, onClose }: { target: ImportTarget; prof
       const month = `${selectedMonth}-01`;
       const { data: plan, error: planError } = await supabase.from('monthly_plans')
         .upsert({ plan_type: target.planType, month }, { onConflict: 'plan_type,month' })
-        .select(APP_SCHEMA_SELECT.id).single();
+        .select('id,is_active').single();
       if (planError) throw planError;
+      if (!plan.is_active) throw new Error('الخطة غير مفعّلة ولا يمكن استيراد البيانات إليها.');
       const old = await supabase.from('monthly_plan_rows').select(APP_SCHEMA_SELECT.monthlyPlanSchoolIds).eq('plan_id', plan.id);
       if (old.error) throw old.error;
       const existing = new Set(old.data.map((item) => item.school_id));
@@ -724,8 +725,9 @@ function ImportWizard({ target, profile, onClose }: { target: ImportTarget; prof
       const targetYear = selectedMonth ? Number(selectedMonth.slice(0, 4)) : Number(String(parseImportDate(rows.find((row) => row.values.plannedDate)?.values.plannedDate) ?? '').slice(0, 4));
       const { data: plan, error: planError } = await supabase.from('general_plans')
         .upsert({ plan_type: sourceType, year: targetYear }, { onConflict: 'plan_type,year' })
-        .select(APP_SCHEMA_SELECT.id).single();
+        .select('id,is_active').single();
       if (planError) throw planError;
+      if (!plan.is_active) throw new Error('الخطة غير مفعّلة ولا يمكن استيراد البيانات إليها.');
       for (let offset = 0; offset < writable.length; offset += 100) {
         const batch = writable.slice(offset, offset + 100);
         const payload = batch.map(({ row, state }) => ({

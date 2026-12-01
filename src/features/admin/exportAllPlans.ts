@@ -13,6 +13,7 @@ const monthlyPlanSchema = z.object({
   id: z.string().uuid(),
   plan_type: z.string(),
   month: z.string(),
+  is_active: z.boolean(),
 });
 const monthlyPlanRowSchema = z.object({
   id: z.string().uuid(),
@@ -31,6 +32,7 @@ const generalPlanSchema = z.object({
   id: z.string().uuid(),
   plan_type: z.string(),
   year: z.number().int(),
+  is_active: z.boolean(),
 });
 const generalPlanRowSchema = z.object({
   id: z.string().uuid(),
@@ -50,11 +52,13 @@ const customPlanTypeSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
   group_key: z.enum(['monthly', 'general']),
+  is_active: z.boolean(),
 });
 const customPlanSchema = z.object({
   id: z.string().uuid(),
   type_id: z.string().uuid(),
   period: z.string(),
+  is_active: z.boolean(),
 });
 const customPlanRowSchema = z.object({
   id: z.string().uuid(),
@@ -161,7 +165,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
   const [monthlyPlans, generalPlans, customTypes, customPlans] = await Promise.all([
     fetchAllPages(async (from, to) => {
       const { data, error } = await client.from('monthly_plans')
-        .select('id,plan_type,month')
+        .select('id,plan_type,month,is_active')
         .order('id')
         .range(from, to);
       if (error) throw error;
@@ -169,7 +173,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
     }),
     fetchAllPages(async (from, to) => {
       const { data, error } = await client.from('general_plans')
-        .select('id,plan_type,year')
+        .select('id,plan_type,year,is_active')
         .order('id')
         .range(from, to);
       if (error) throw error;
@@ -177,7 +181,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
     }),
     fetchAllPages(async (from, to) => {
       const { data, error } = await client.from('custom_plan_types')
-        .select('id,name,group_key')
+        .select('id,name,group_key,is_active')
         .order('id')
         .range(from, to);
       if (error) throw error;
@@ -185,7 +189,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
     }),
     fetchAllPages(async (from, to) => {
       const { data, error } = await client.from('custom_plans')
-        .select('id,type_id,period')
+        .select('id,type_id,period,is_active')
         .order('id')
         .range(from, to);
       if (error) throw error;
@@ -259,6 +263,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
 
   for (const row of monthlyRows) {
     const plan = monthlyPlanById.get(row.plan_id);
+    if (plan && !plan.is_active) continue;
     const category = plan ? monthlyCategory(plan.plan_type) : null;
     records.push(planRecord({
       id: row.id,
@@ -278,6 +283,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
 
   for (const row of generalRows) {
     const plan = generalPlanById.get(row.plan_id);
+    if (plan && !plan.is_active) continue;
     const category = plan ? generalCategory(plan.plan_type) : null;
     records.push(planRecord({
       id: row.id,
@@ -298,6 +304,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
   for (const row of customRows) {
     const plan = customPlanById.get(row.plan_id);
     const type = plan ? customTypeById.get(plan.type_id) : undefined;
+    if ((plan && !plan.is_active) || (type && !type.is_active)) continue;
     const category = type ? matchCustomPlanCategory(type.name) : null;
     records.push(planRecord({
       id: row.id,

@@ -159,6 +159,7 @@ async function loadPlans(planType: PlanType) {
     .from('monthly_plans')
     .select(APP_SCHEMA_SELECT.monthlyPlanList)
     .eq('plan_type', planType)
+    .eq('is_active', true)
     .order('month', { ascending: false });
   if (error) throw error;
   return z.array(planSchema).parse(data);

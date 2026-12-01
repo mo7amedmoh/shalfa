@@ -92,10 +92,10 @@ async function findPlanReportStatus(
   const kind = monthlyPlanType ? 'monthly' : 'general';
   const plansResult = kind === 'monthly'
     ? await supabase.from('monthly_plans').select(APP_SCHEMA_SELECT.id)
-      .eq('plan_type', monthlyPlanType).eq('month', `${reportDate.slice(0, 7)}-01`)
+      .eq('plan_type', monthlyPlanType).eq('month', `${reportDate.slice(0, 7)}-01`).eq('is_active', true)
       .order('created_at', { ascending: false })
     : await supabase.from('general_plans').select(APP_SCHEMA_SELECT.id)
-      .eq('plan_type', generalPlanType).eq('year', Number(reportDate.slice(0, 4)));
+      .eq('plan_type', generalPlanType).eq('year', Number(reportDate.slice(0, 4))).eq('is_active', true);
   if (plansResult.error) throw plansResult.error;
   const planIds = (plansResult.data ?? []).map(({ id }) => id);
   if (!planIds.length) return null;

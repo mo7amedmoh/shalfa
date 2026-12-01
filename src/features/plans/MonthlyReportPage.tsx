@@ -70,7 +70,7 @@ function reportActionFilter(value: string | null): ReportActionFilter {
 
 async function fetchMonthRows(month: string): Promise<ReportPlanRow[]> {
   if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
-  const { data: plansData, error: plansError } = await supabase.from('monthly_plans').select(APP_SCHEMA_SELECT.monthlyReportPlanHeaders).eq('month', `${month}-01`);
+  const { data: plansData, error: plansError } = await supabase.from('monthly_plans').select(APP_SCHEMA_SELECT.monthlyReportPlanHeaders).eq('month', `${month}-01`).eq('is_active', true);
   if (plansError) throw plansError;
   const plans = z.array(planHeaderSchema).parse(plansData);
   if (!plans.length) return [];

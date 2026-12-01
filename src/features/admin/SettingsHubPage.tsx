@@ -7,6 +7,7 @@ import { permissionKeys, type PermissionKey } from '../../domain/permissions';
 import { defaultReportLayout } from '../plans/reportSections';
 import { supabase } from '../../lib/supabase';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
+import { loadActivePlanIds } from '../../lib/activePlanIds';
 
 type SchemaCheck = { label: string; migration: string; ready: boolean; detail: string };
 type HubStatus = {
@@ -23,11 +24,13 @@ type HubStatus = {
 
 async function loadPlanNames(table: 'monthly_plan_rows' | 'general_plan_rows'): Promise<string[]> {
   if (!supabase) throw new Error('يلزم إعداد Supabase.');
+  const planIds = await loadActivePlanIds(table === 'monthly_plan_rows' ? 'monthly_plans' : 'general_plans');
+  if (!planIds.length) return [];
   const rows: Array<{ supervisor_name: string | null }> = [];
   for (let start = 0; ; start += 1000) {
     const result = table === 'monthly_plan_rows'
-      ? await supabase.from('monthly_plan_rows').select('supervisor_name').is('supervisor_id', null).not('supervisor_name', 'is', null).range(start, start + 999)
-      : await supabase.from('general_plan_rows').select('supervisor_name').not('supervisor_name', 'is', null).range(start, start + 999);
+      ? await supabase.from('monthly_plan_rows').select('supervisor_name').in('plan_id', planIds).is('supervisor_id', null).not('supervisor_name', 'is', null).range(start, start + 999)
+      : await supabase.from('general_plan_rows').select('supervisor_name').in('plan_id', planIds).not('supervisor_name', 'is', null).range(start, start + 999);
     if (result.error) throw result.error;
     const data = result.data;
     rows.push(...data);

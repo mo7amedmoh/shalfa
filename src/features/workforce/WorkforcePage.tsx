@@ -17,6 +17,7 @@ import { usePermission } from '../../app/permissionContext';
 import { useSearchParams } from 'react-router-dom';
 import { SupervisorSchoolAssignmentsPanel } from './SupervisorSchoolAssignmentsPanel';
 import {
+  findDuplicateEmployeeImportKeys,
   employeeImportColumnDefinitions,
   parseEmployeeImportRows,
   suggestEmployeeImportColumnMap,
@@ -49,6 +50,7 @@ const employeeSchema = z.object({
   phone: z.string().nullable().optional(),
   manager_id: z.string().uuid().nullable(),
   project_name: z.string().nullable(),
+  short_name: z.string().nullable(),
   identity_card_path: z.string().nullable().optional(),
 });
 const ratingSchema = z.object({ employee_id: z.string().uuid(), rating: z.number().nullable() });
@@ -71,6 +73,7 @@ const employeeInputSchema = z.object({
   phone: z.string().trim().max(30),
   manager_id: z.string().uuid().nullable(),
   project_name: z.string().trim().max(120),
+  short_name: z.string().trim().max(120),
 });
 type Employee = z.infer<typeof employeeSchema>;
 const employeeImportPreviewRowSchema = z.object({
@@ -105,8 +108,28 @@ const employeeImportPreviewRowSchema = z.object({
   warnings: z.array(z.string()),
 });
 type EmployeeImportPreviewRow = z.infer<typeof employeeImportPreviewRowSchema>;
+type EmployeeImportConflictReason = 'unknown_category' | 'phone' | 'residence_no';
+type EmployeeImportConflictReasonFilter = 'all' | EmployeeImportConflictReason;
+const employeeImportConflictReasonLabels: Record<EmployeeImportConflictReason, string> = {
+  unknown_category: 'فئة غير معروفة',
+  phone: 'جوال مختلف',
+  residence_no: 'إقامة مختلفة',
+};
+
+function employeeImportConflictReasons(row: EmployeeImportPreviewRow): EmployeeImportConflictReason[] {
+  const reasons: EmployeeImportConflictReason[] = [];
+  if (row.errors.includes('الفئة الوظيفية غير معروفة')) reasons.push('unknown_category');
+  if (row.employee_id && row.diff.phone?.changed === true) reasons.push('phone');
+  if (row.employee_id && row.diff.residence_no?.changed === true) reasons.push('residence_no');
+  return reasons;
+}
+
 type EmployeeImportAction = 'pending' | 'create' | 'link' | 'update' | 'skip';
 type EmployeeImportTab = 'new' | 'updates' | 'decisions' | 'conflicts' | 'unchanged' | 'missing';
+type EmployeeImportBulkCreateConfirmation = {
+  rowNumbers: number[];
+  tab: 'new' | 'decisions';
+};
 type EmployeeImportDecision = {
   action: EmployeeImportAction;
   employeeId: string;
@@ -287,6 +310,8 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
   const [importPreviewRows, setImportPreviewRows] = useState<EmployeeImportPreviewRow[] | null>(null);
   const [importDecisions, setImportDecisions] = useState<Record<number, EmployeeImportDecision>>({});
   const [activeImportTab, setActiveImportTab] = useState<EmployeeImportTab>('new');
+  const [importConflictReasonFilter, setImportConflictReasonFilter] = useState<EmployeeImportConflictReasonFilter>('all');
+  const [bulkCreateConfirmation, setBulkCreateConfirmation] = useState<EmployeeImportBulkCreateConfirmation | null>(null);
   const [loadingImport, setLoadingImport] = useState(false);
   const [previewingImport, setPreviewingImport] = useState(false);
   const [applyingImport, setApplyingImport] = useState(false);
@@ -379,23 +404,34 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
   const pagedResidenceIssues = paginateRows(residenceIssues, issuesPage);
   const pagedSharedResidenceRecords = paginateRows(sharedResidenceRecords, sharedPage);
 
-  async function previewEmployeeImport(rows: EmployeeImportRow[]) {
-    if (!supabase || !canImportEmployees) return setMessage('لا تملك صلاحية استيراد الموظفين.');
+  async function previewEmployeeImport(
+    rows: EmployeeImportRow[],
+    options: { preserveDecisions?: boolean; resetDecisionRows?: number[] } = {},
+  ): Promise<boolean> {
+    if (!supabase || !canImportEmployees) {
+      setMessage('لا تملك صلاحية استيراد الموظفين.');
+      return false;
+    }
     setMessage('');
     setPreviewingImport(true);
     try {
       const { data, error } = await supabase.rpc('employee_import_preview', { p_rows: rows });
       if (error) throw error;
       const preview = z.object({ rows: z.array(employeeImportPreviewRowSchema) }).parse(data);
+      const resetDecisionRows = new Set(options.resetDecisionRows ?? []);
       setImportRows(rows);
       setImportPreviewRows(preview.rows);
       setImportDecisions(Object.fromEntries(preview.rows.map((row) => {
+        const existingDecision = options.preserveDecisions && !resetDecisionRows.has(row.row)
+          ? importDecisions[row.row]
+          : undefined;
         const action: EmployeeImportAction = row.status === 'conflict' ? 'skip'
           : row.status === 'new' ? 'pending'
             : row.status === 'no_change' ? 'skip'
               : row.status === 'needs_decision' && (row.match_method === 'residence_no_needs_link' || row.match_method === 'name_candidate_link') ? 'link'
                 : row.status === 'needs_decision' && row.employee_id ? 'update'
                     : row.status === 'update' ? 'update' : 'pending';
+        if (existingDecision) return [row.row, existingDecision];
         return [row.row, {
           action,
           employeeId: row.employee_id ?? '',
@@ -404,11 +440,13 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
           confirmCategory: false,
         }];
       })));
+      return true;
     } catch (error) {
       setImportRows(null);
       setImportPreviewRows(null);
       setImportDecisions({});
       setMessage(`تعذرت معاينة الاستيراد: ${errorMessage(error)}`);
+      return false;
     } finally {
       setPreviewingImport(false);
     }
@@ -419,7 +457,7 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
     const updatedRows = importRows.map((row, index) => index === rowNumber - 1
       ? { ...row, decision_employee_id: employeeId || undefined }
       : row);
-    await previewEmployeeImport(updatedRows);
+    await previewEmployeeImport(updatedRows, { preserveDecisions: true, resetDecisionRows: [rowNumber] });
   }
 
   async function chooseImportAction(row: EmployeeImportPreviewRow, action: EmployeeImportAction) {
@@ -429,18 +467,68 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
       const updatedRows = importRows.map((item, index) => index === row.row - 1
         ? { ...item, decision_employee_id: undefined }
         : item);
-      await previewEmployeeImport(updatedRows);
+      if (!await previewEmployeeImport(updatedRows, { preserveDecisions: true, resetDecisionRows: [row.row] })) return;
     }
     setImportDecisions((current) => ({
       ...current,
       [row.row]: {
         action,
-        employeeId: current[row.row]?.employeeId ?? row.employee_id ?? '',
+        employeeId: action === 'create' ? '' : current[row.row]?.employeeId ?? row.employee_id ?? '',
         useImportedName: current[row.row]?.useImportedName ?? false,
         confirmJobTitle: current[row.row]?.confirmJobTitle ?? false,
         confirmCategory: current[row.row]?.confirmCategory ?? false,
       },
     }));
+  }
+
+  function setBulkImportDecisions(rowNumbers: number[], action: EmployeeImportAction) {
+    setImportDecisions((current) => ({
+      ...current,
+      ...Object.fromEntries(rowNumbers.map((rowNumber) => {
+        const decision = current[rowNumber];
+        const previewRow = importPreviewRows?.find((row) => row.row === rowNumber);
+        return [rowNumber, {
+          action,
+          employeeId: action === 'create' ? '' : decision?.employeeId ?? previewRow?.employee_id ?? '',
+          useImportedName: decision?.useImportedName ?? false,
+          confirmJobTitle: decision?.confirmJobTitle ?? false,
+          confirmCategory: decision?.confirmCategory ?? false,
+        }];
+      })),
+    }));
+  }
+
+  async function applyBulkSingleCandidates(rows: EmployeeImportPreviewRow[]) {
+    if (!importRows || rows.length === 0) return;
+    const rowNumbers = rows.map((row) => row.row);
+    const candidatesByRow = new Map(rows.map((row) => [row.row, row.candidates[0].id]));
+    const updatedRows = importRows.map((row, index) => {
+      const candidateId = candidatesByRow.get(index + 1);
+      return candidateId ? { ...row, decision_employee_id: candidateId } : row;
+    });
+    await previewEmployeeImport(updatedRows, { preserveDecisions: true, resetDecisionRows: rowNumbers });
+  }
+
+  function requestBulkCreate(rows: EmployeeImportPreviewRow[], tab: 'new' | 'decisions') {
+    if (rows.length === 0) return;
+    setBulkCreateConfirmation({ rowNumbers: rows.map((row) => row.row), tab });
+  }
+
+  async function confirmBulkCreate() {
+    if (!bulkCreateConfirmation || !importRows) return;
+    const { rowNumbers } = bulkCreateConfirmation;
+    const targetRows = new Set(rowNumbers);
+    const updatedRows = importRows.map((row, index) => targetRows.has(index + 1)
+      ? { ...row, decision_employee_id: undefined }
+      : row);
+    const clearsCandidateSelection = importRows.some((row, index) =>
+      targetRows.has(index + 1) && Boolean(row.decision_employee_id));
+
+    if (clearsCandidateSelection
+      && !await previewEmployeeImport(updatedRows, { preserveDecisions: true, resetDecisionRows: rowNumbers })) return;
+
+    setBulkImportDecisions(rowNumbers, 'create');
+    setBulkCreateConfirmation(null);
   }
 
   async function openIdentityCard() {
@@ -476,6 +564,7 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
       phone: formData.get('phone'),
       manager_id: String(formData.get('manager_id') ?? '') || null,
       project_name: formData.get('project_name'),
+      short_name: formData.get('short_name'),
     });
     if (!parsed.success) return setMessage('تحقق من الاسم والرقم الوظيفي والوظيفة والفئة والقسم.');
     setSavingEmployee(true);
@@ -489,6 +578,7 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
         manager_id: parsed.data.manager_id,
         phone: parsed.data.phone || null,
         project_name: parsed.data.project_name || null,
+        short_name: parsed.data.short_name || null,
         nationality: null,
         hire_date: null,
         status: 'active',
@@ -514,6 +604,8 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
     setImportRows(null);
     setImportPreviewRows(null);
     setImportDecisions({});
+    setImportConflictReasonFilter('all');
+    setBulkCreateConfirmation(null);
     setLastImportResult(null);
     setConfirmImportOpen(false);
     if (file.size > 5 * 1024 * 1024) return setMessage('الحد الأقصى لحجم الملف 5 ميجابايت.');
@@ -548,6 +640,7 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
     const mappedRows = parseEmployeeImportRows(importSourceRows, importColumnMap);
     setLastImportResult(null);
     setActiveImportTab('new');
+    setImportConflictReasonFilter('all');
     await previewEmployeeImport(mappedRows);
   }
 
@@ -556,6 +649,8 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
     setImportRows(null);
     setImportPreviewRows(null);
     setImportDecisions({});
+    setImportConflictReasonFilter('all');
+    setBulkCreateConfirmation(null);
     setLastImportResult(null);
     setMessage('تغيرت مطابقة الأعمدة؛ أعد المعاينة قبل التطبيق.');
   }
@@ -617,6 +712,8 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
       setImportRows(null);
       setImportPreviewRows(null);
       setImportDecisions({});
+      setImportConflictReasonFilter('all');
+      setBulkCreateConfirmation(null);
       setImportSourceRows(null);
       setImportHeaders([]);
       setImportColumnMap({});
@@ -685,6 +782,7 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
         p_hire_date: getText('hire_date'),
         p_status: getText('status'),
         p_identity_card_path: identityCardPath,
+        p_short_name: getText('short_name'),
       });
       if (error) throw error;
       setIdentityCardFile(null);
@@ -797,6 +895,41 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
     if (activeImportTab === 'unchanged') return row.status === 'no_change';
     return false;
   });
+  const importConflictReasonCounts: Record<EmployeeImportConflictReason, number> = {
+    unknown_category: 0,
+    phone: 0,
+    residence_no: 0,
+  };
+  const importConflictReasonsByRow = new Map<number, Set<EmployeeImportConflictReason>>();
+  for (const row of importPreviewSource) {
+    const reasons = employeeImportConflictReasons(row);
+    importConflictReasonsByRow.set(row.row, new Set(reasons));
+    for (const reason of reasons) importConflictReasonCounts[reason] += 1;
+  }
+  const filteredPreviewRows = activePreviewRows.filter((row) =>
+    importConflictReasonFilter === 'all'
+    || importConflictReasonsByRow.get(row.row)?.has(importConflictReasonFilter));
+  const rowsForBulkNewDecision = importPreviewSource.filter((row) =>
+    row.status === 'new' && row.candidates.length === 0);
+  const rowsNeedingDecision = importPreviewSource.filter((row) => row.status === 'needs_decision');
+  const singleCandidateDecisionRows = rowsNeedingDecision.filter((row) => row.candidates.length === 1);
+  const bulkDecisionRows = rowsNeedingDecision.filter((row) => row.candidates.length <= 1);
+  const bulkCreateDecisionRows = bulkDecisionRows.filter((row) =>
+    !row.employee_id || row.match_method === 'name_candidate_link' || row.match_method === 'residence_no_needs_link');
+  const undecidedImportRows = importPreviewSource.filter((row) => {
+    const decision = importDecisions[row.row];
+    return !decision || decision.action === 'pending'
+      || (decision.action === 'link' && !decision.employeeId);
+  });
+  const applyDecisionsDisabledReason = previewingImport
+    ? 'انتظر اكتمال معاينة الصفوف.'
+    : applyingImport
+      ? 'جارٍ تطبيق القرارات.'
+      : !supabase || !canImportEmployees || !importRows || !importPreviewRows
+        ? 'تعذر التقديم؛ تحقق من الصلاحية وأعد معاينة الملف.'
+        : undecidedImportRows.length > 0
+          ? `لا يمكن التطبيق: ${undecidedImportRows.length} صف بدون قرار صريح أو بدون اختيار مرشح.`
+          : '';
 
   return (
     <div className="workforce-page grid min-w-0 gap-5">
@@ -818,6 +951,7 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
             <select name="employee_category" defaultValue="technician" required className="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"><option value="">اختر الفئة</option>{employeeCategories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
           </label>
           <Input label="القسم" name="department" required />
+          <Input label="الاسم المختصر" name="short_name" />
           <Input label="رقم التواصل" type="tel" name="phone" />
           <Input label="المشروع" name="project_name" />
           <label className="grid min-w-0 gap-1 text-sm font-semibold">المسؤول المباشر
@@ -830,7 +964,7 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
           </div>
         </form>}
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          {canImportEmployees && <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Upload size={16} />{loadingImport ? 'جارٍ قراءة الملف…' : 'استيراد الموظفين من Excel'}<input type="file" accept=".xlsx,.xls,.csv" className="sr-only" disabled={loadingImport || previewingImport || applyingImport} onChange={(event) => { const file = event.target.files?.[0]; if (file) void importWorkbook(file); event.currentTarget.value = ''; }} /></label>}
+          {canImportEmployees && <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"><Upload size={16} />{loadingImport ? 'جارٍ قراءة الملف…' : 'استيراد الموظفين من Excel'}<input type="file" accept=".xlsx,.xls,.csv" className="sr-only" disabled={loadingImport || previewingImport || applyingImport || Boolean(bulkCreateConfirmation)} onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importWorkbook(file); event.currentTarget.value = ''; }} /></label>}
           {canManage && <button type="button" onClick={() => void exportEmployees()} disabled={!employees.data?.length} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50"><FileDown size={16} /> تصدير البيانات</button>}
           <span className="min-w-0 flex-1 text-xs leading-5 text-slate-500">تُراجع الصفوف قبل الحفظ؛ إنشاء الموظف أو ربط الاسم يتطلب قرارًا صريحًا. الجوال والإقامة لا تظهر قيمتهما في الفروقات.</span>
         </div>
@@ -882,6 +1016,8 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
               setImportRows(null);
               setImportPreviewRows(null);
               setImportDecisions({});
+              setImportConflictReasonFilter('all');
+              setBulkCreateConfirmation(null);
               setImportSourceRows(null);
               setImportHeaders([]);
               setImportColumnMap({});
@@ -895,7 +1031,10 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
               id={`employee-import-tab-${tab}`}
               aria-controls="employee-import-tabpanel"
               aria-selected={activeImportTab === tab}
-              onClick={() => setActiveImportTab(tab)}
+              onClick={() => {
+                setActiveImportTab(tab);
+                if (tab === 'missing') setImportConflictReasonFilter('all');
+              }}
               className={`shrink-0 rounded-lg border px-3 py-2 text-sm font-semibold ${
                 activeImportTab === tab
                   ? 'border-brand-700 bg-brand-800 text-white'
@@ -903,7 +1042,72 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
               }`}
             >{importTabLabels[tab]} ({importTabCounts[tab]})</button>)}
           </div>
+          <section aria-label="ملخص أسباب التعارض" className="grid gap-2 sm:grid-cols-3">
+            {(Object.keys(employeeImportConflictReasonLabels) as EmployeeImportConflictReason[]).map((reason) => (
+              <div key={reason} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                <span>{employeeImportConflictReasonLabels[reason]}</span>
+                <strong className="tabular-nums">{importConflictReasonCounts[reason]}</strong>
+              </div>
+            ))}
+          </section>
+          {activeImportTab !== 'missing' && <label className="grid max-w-sm gap-1 text-xs font-semibold text-slate-600">
+            فلترة حسب سبب التعارض
+            <select
+              value={importConflictReasonFilter}
+              onChange={(event) => setImportConflictReasonFilter(event.target.value as EmployeeImportConflictReasonFilter)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
+            >
+              <option value="all">كل الأسباب</option>
+              {(Object.keys(employeeImportConflictReasonLabels) as EmployeeImportConflictReason[]).map((reason) => (
+                <option key={reason} value={reason}>{employeeImportConflictReasonLabels[reason]} ({importConflictReasonCounts[reason]})</option>
+              ))}
+            </select>
+            <span className="font-normal text-slate-500">يُطبّق الفلتر على التبويب المحدد.</span>
+          </label>}
           <div id="employee-import-tabpanel" role="tabpanel" aria-labelledby={`employee-import-tab-${activeImportTab}`} className="grid min-w-0 gap-3">
+            {activeImportTab === 'new' && <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:flex sm:flex-wrap sm:items-center">
+              <span className="me-auto text-sm text-slate-700">قرارات جماعية للجدد بلا مرشحين بالاسم: {rowsForBulkNewDecision.length}</span>
+              <button
+                type="button"
+                disabled={previewingImport || applyingImport || rowsForBulkNewDecision.length === 0}
+                onClick={() => requestBulkCreate(rowsForBulkNewDecision, 'new')}
+                className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+              >إنشاء كل الجدد ({rowsForBulkNewDecision.length})</button>
+              <button
+                type="button"
+                disabled={previewingImport || applyingImport || rowsForBulkNewDecision.length === 0}
+                onClick={() => setBulkImportDecisions(rowsForBulkNewDecision.map((row) => row.row), 'skip')}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
+              >تجاهل الكل</button>
+            </div>}
+            {activeImportTab === 'decisions' && <div className="grid gap-2 rounded-lg border border-slate-200 bg-white p-3">
+              <p className="text-sm text-slate-700">
+                مرشح واحد: {singleCandidateDecisionRows.length} · إنشاء دون ربط: {bulkCreateDecisionRows.length} · تجاهل جماعي: {bulkDecisionRows.length}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={previewingImport || applyingImport || singleCandidateDecisionRows.length === 0}
+                  onClick={() => void applyBulkSingleCandidates(singleCandidateDecisionRows)}
+                  className="rounded-lg border border-emerald-700 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-800 disabled:opacity-50"
+                >استخدم المرشح ({singleCandidateDecisionRows.length})</button>
+                <button
+                  type="button"
+                  disabled={previewingImport || applyingImport || bulkCreateDecisionRows.length === 0}
+                  onClick={() => requestBulkCreate(bulkCreateDecisionRows, 'decisions')}
+                  className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
+                >إنشاء دون ربط ({bulkCreateDecisionRows.length})</button>
+                <button
+                  type="button"
+                  disabled={previewingImport || applyingImport || bulkDecisionRows.length === 0}
+                  onClick={() => setBulkImportDecisions(bulkDecisionRows.map((row) => row.row), 'skip')}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
+                >تجاهل غير متعدد المرشحين ({bulkDecisionRows.length})</button>
+              </div>
+              {rowsNeedingDecision.some((row) => row.candidates.length > 1) && <p className="text-xs text-slate-500">
+                الصفوف متعددة المرشحين مستثناة من القرارات الجماعية وتظل بحاجة إلى اختيار يدوي.
+              </p>}
+            </div>}
             {activeImportTab === 'missing' ? (
               <section className="grid gap-3" aria-label="الموظفون غير الموجودين في الملف">
                 {employees.isLoading && <p role="status" className="text-sm text-slate-600">جارٍ تحميل سجل الموظفين لمقارنته بالملف…</p>}
@@ -950,11 +1154,20 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
                   </section>;
                 })}
               </section>
-            ) : activePreviewRows.length === 0 ? (
-              <p className="rounded-lg bg-white p-4 text-sm text-slate-600">لا توجد صفوف في هذا التبويب.</p>
-            ) : activePreviewRows.map((row) => {
+            ) : filteredPreviewRows.length === 0 ? (
+              <p className="rounded-lg bg-white p-4 text-sm text-slate-600">لا توجد صفوف تطابق سبب التعارض في هذا التبويب.</p>
+            ) : filteredPreviewRows.map((row) => {
               const decision = importDecisions[row.row];
               const sourceRow = importRows?.[row.row - 1];
+              const duplicateImportKeys = row.errors.includes('مفتاح موظف مكرر داخل الملف') && importRows
+                ? findDuplicateEmployeeImportKeys(importRows, row.row)
+                : [];
+              const originalCategory = importColumnMap.category
+                ? importSourceRows?.[row.row - 1]?.[importColumnMap.category]
+                : undefined;
+              const originalCategoryText = typeof originalCategory === 'string' || typeof originalCategory === 'number'
+                ? String(originalCategory)
+                : '';
               const changedFields = Object.entries(row.diff).filter(([, diff]) => diff.changed);
               const hasCandidates = row.status === 'needs_decision'
                 && (row.match_method === null || row.match_method === 'name_candidate_link' || row.match_method === 'residence_no_needs_link');
@@ -998,6 +1211,20 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
                 <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
                   <div className="min-w-0">
                     {row.errors.map((error) => <p key={error} className="mb-1 break-words text-xs text-rose-700">{error}</p>)}
+                    {duplicateImportKeys.length > 0 && <div className="mb-2 grid gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+                      {duplicateImportKeys.map((duplicate) => <div key={duplicate.key}>
+                        <strong>المفتاح المكرر: {duplicate.label}</strong>
+                        <ul className="mt-1 grid gap-1">
+                          <li>هذا الصف {row.row} · {sourceRow?.full_name || 'اسم غير متوفر'}</li>
+                          {duplicate.otherRows.map((otherRow) => <li key={otherRow.row}>
+                            الصف {otherRow.row} · {otherRow.employeeName}
+                          </li>)}
+                        </ul>
+                      </div>)}
+                    </div>}
+                    {row.errors.includes('الفئة الوظيفية غير معروفة') && <p className="mb-1 break-words text-xs text-rose-700">
+                      النص الأصلي للفئة في الملف: <strong>{originalCategoryText || '—'}</strong>
+                    </p>}
                     {row.warnings.map((warning) => <p key={warning} className="mb-1 break-words text-xs text-amber-800">{warning}</p>)}
                     {changedFields.length === 0 ? <p className="text-sm text-slate-500">لا توجد فروقات.</p> : <ul className="grid gap-2 sm:grid-cols-2">
                       {changedFields.map(([field, diff]) => <li key={field} className="min-w-0 rounded-lg bg-slate-50 p-2 text-xs">
@@ -1075,16 +1302,18 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
               </article>;
             })}
           </div>
-          {activeImportTab !== 'missing' && <button
-            type="button"
-            onClick={requestEmployeeImportApply}
-            disabled={previewingImport || applyingImport || importPreviewRows.some((row) => {
-              const decision = importDecisions[row.row];
-              return !decision || decision.action === 'pending'
-                || (decision.action === 'link' && !decision.employeeId);
-            })}
-            className="justify-self-start rounded-lg bg-brand-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-          >تطبيق القرارات</button>}
+          {activeImportTab !== 'missing' && <div className="grid justify-items-start gap-1">
+            <button
+              type="button"
+              onClick={requestEmployeeImportApply}
+              disabled={Boolean(applyDecisionsDisabledReason)}
+              className="rounded-lg bg-brand-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            >تطبيق القرارات</button>
+            <p className="text-xs text-slate-600">الصفوف المتبقية بدون قرار: {undecidedImportRows.length}</p>
+            {applyDecisionsDisabledReason
+              ? <p role="status" className="text-xs font-semibold text-amber-800">{applyDecisionsDisabledReason}</p>
+              : <p className="text-xs text-emerald-700">كل الصفوف لها قرارات صريحة وجاهزة للتطبيق.</p>}
+          </div>}
         </section>}
         {lastImportResult && <section className="grid min-w-0 gap-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4" aria-labelledby="employee-import-result-title">
           <div>
@@ -1109,6 +1338,23 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
             </article>)}
           </div>
         </section>}
+        {bulkCreateConfirmation && importRows && <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/50 p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="employee-import-bulk-create-title" className="grid w-full max-w-md gap-4 rounded-2xl bg-white p-5 shadow-2xl">
+            <div>
+              <h4 id="employee-import-bulk-create-title" className="text-lg font-bold">تأكيد قرار الإنشاء الجماعي</h4>
+              <p className="mt-1 text-sm leading-6 text-slate-600">
+                سيتم تحديد قرار «إنشاء» لـ {bulkCreateConfirmation.rowNumbers.length} صفًا في تبويب {bulkCreateConfirmation.tab === 'new' ? 'جديد' : 'يحتاج قرارًا'}.
+                لن تُنشأ السجلات حتى تضغط «تطبيق القرارات» وتؤكد العدد.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" disabled={previewingImport || applyingImport} onClick={() => setBulkCreateConfirmation(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50">إلغاء</button>
+              <button type="button" disabled={previewingImport || applyingImport} onClick={() => void confirmBulkCreate()} className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">
+                تأكيد إنشاء {bulkCreateConfirmation.rowNumbers.length} صف
+              </button>
+            </div>
+          </section>
+        </div>}
         {confirmImportOpen && importRows && <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/50 p-4">
           <section role="dialog" aria-modal="true" aria-labelledby="employee-import-confirm-title" className="grid w-full max-w-md gap-4 rounded-2xl bg-white p-5 shadow-2xl">
             <div>
@@ -1317,6 +1563,7 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
               : !editMode ? <>
                 <dl className="grid grid-cols-2 gap-x-5 gap-y-3 py-3 sm:grid-cols-3">
                   <EmployeeDetail label="الرقم الوظيفي" value={selectedEmployee.employee_number ?? '—'} />
+                  <EmployeeDetail label="الاسم المختصر" value={selectedEmployee.short_name ?? '—'} />
                   <div className="min-w-0">
                     <dt className="text-[11px] text-slate-500">رقم الإقامة</dt>
                     <dd dir="ltr" className="mt-0.5 flex items-center gap-1 text-sm font-semibold">
@@ -1374,6 +1621,7 @@ export function WorkforcePage({ profile }: { profile: UserProfile | null }) {
               </> : <form id="employee-profile-edit-form" className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-3 py-4 sm:grid-cols-2" onSubmit={updateEmployeeProfile}>
                 <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-slate-600">اسم الموظف<input name="full_name" defaultValue={selectedEmployee.full_name} required className="h-10 w-full min-w-0 rounded-lg border border-slate-200 px-3 text-sm font-normal text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100" /></label>
                 <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-slate-600">الرقم الوظيفي<input name="employee_number" defaultValue={selectedEmployee.employee_number ?? ''} className="h-10 w-full min-w-0 rounded-lg border border-slate-200 px-3 text-sm font-normal text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100" /></label>
+                <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-slate-600">الاسم المختصر<input name="short_name" defaultValue={selectedEmployee.short_name ?? ''} className="h-10 w-full min-w-0 rounded-lg border border-slate-200 px-3 text-sm font-normal text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100" /></label>
                 <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-slate-600">الوظيفة<input name="job_title" defaultValue={selectedEmployee.job_title ?? ''} className="h-10 w-full min-w-0 rounded-lg border border-slate-200 px-3 text-sm font-normal text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100" /></label>
                 <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-slate-600">الفئة<select name="category" defaultValue={selectedEmployee.employee_category} className="h-10 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100">{employeeCategories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-slate-600">القسم<input name="department" defaultValue={selectedEmployee.department ?? ''} className="h-10 w-full min-w-0 rounded-lg border border-slate-200 px-3 text-sm font-normal text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100" /></label>

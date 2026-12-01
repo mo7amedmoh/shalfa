@@ -189,7 +189,8 @@ async function loadPlanRows(month: string): Promise<DashboardPlanRow[]> {
   if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
   const { data: plansData, error } = await supabase.from('monthly_plans')
     .select('id,plan_type,late_by_planned_date')
-    .eq('month', `${month}-01`);
+    .eq('month', `${month}-01`)
+    .eq('is_active', true);
   if (error) throw error;
   const plans = z.array(planHeaderSchema).parse(plansData);
   if (!plans.length) return [];

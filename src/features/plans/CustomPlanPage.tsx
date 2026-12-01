@@ -55,7 +55,7 @@ const noSchoolSelection: string[] = [];
 
 async function loadType(typeId: string): Promise<CustomPlanType> {
   if (!supabase) throw new Error('يلزم إعداد Supabase.');
-  const { data, error } = await supabase.from('custom_plan_types').select('id,name,cadence,scope,track_visit_report,group_key,created_at,is_active').eq('id', typeId).single();
+  const { data, error } = await supabase.from('custom_plan_types').select('id,name,cadence,scope,track_visit_report,group_key,created_at,is_active').eq('id', typeId).eq('is_active', true).single();
   if (error) throw error;
   return customPlanTypeSchema.parse(data);
 }
@@ -142,10 +142,10 @@ export function CustomPlanPage() {
     }
   }, [type, period]);
   const plans = useQuery({
-    queryKey: ['custom-plans', typeId], enabled: Boolean(typeId),
+    queryKey: ['custom-plans', typeId], enabled: Boolean(typeQuery.data?.is_active),
     queryFn: async () => {
       if (!supabase) return [];
-      const { data, error } = await supabase.from('custom_plans').select('id,period').eq('type_id', typeId).order('period', { ascending: false });
+      const { data, error } = await supabase.from('custom_plans').select('id,period').eq('type_id', typeId).eq('is_active', true).order('period', { ascending: false });
       if (error) throw error;
       return z.array(z.object({ id: z.string().uuid(), period: z.string() })).parse(data);
     },
@@ -226,8 +226,9 @@ export function CustomPlanPage() {
             ? assignment.plannedDate.slice(0, 7) !== period
             : assignment.plannedDate.slice(0, 4) !== period);
       })) throw new Error('يجب أن تقع مواعيد التوزيع ضمن فترة الخطة.');
-      const { data: plan, error } = await supabase.from('custom_plans').upsert({ type_id: type.id, period: parsedPeriod }, { onConflict: 'type_id,period' }).select('id').single();
+      const { data: plan, error } = await supabase.from('custom_plans').upsert({ type_id: type.id, period: parsedPeriod }, { onConflict: 'type_id,period' }).select('id,is_active').single();
       if (error) throw error;
+      if (!plan.is_active) throw new Error('الفترة غير مفعّلة ولا يمكن تعديل سجلاتها.');
       const { error: rowError } = await supabase.from('custom_plan_rows').upsert(assignments.map((assignment) => ({
         plan_id: plan.id,
         school_id: assignment.schoolId,
@@ -416,9 +417,10 @@ export function CustomPlanPage() {
         if (!validPeriod) throw new Error('اختر فترة صحيحة قبل استيراد الخطة.');
         const { data: plan, error: planError } = await supabase.from('custom_plans')
           .upsert({ type_id: type.id, period: periodFor(type.cadence, period) }, { onConflict: 'type_id,period' })
-          .select('id')
+          .select('id,is_active')
           .single();
         if (planError) throw planError;
+        if (!plan.is_active) throw new Error('الفترة غير مفعّلة ولا يمكن استيراد البيانات إليها.');
         targetPlanId = plan.id;
         setPlanId(targetPlanId);
         await queryClient.invalidateQueries({ queryKey: ['custom-plans', typeId] });

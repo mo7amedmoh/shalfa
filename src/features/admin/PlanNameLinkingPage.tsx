@@ -3,6 +3,7 @@ import { normalizeImportName } from '../../domain/imports';
 import { getUnlinkedPlanNames } from '../../domain/planNameLinking';
 import { isSupervisorEligibleEmployee } from '../../domain/workforce';
 import { supabase } from '../../lib/supabase';
+import { loadActivePlanIds } from '../../lib/activePlanIds';
 import { usePermission } from '../../app/permissionContext';
 
 type Person = { id: string; full_name: string };
@@ -15,9 +16,17 @@ export function PlanNameLinkingPage() {
   const canManage = usePermission('settings.view');
   const load = useCallback(async () => {
     if (!supabase || !canManage) return;
+    const [monthlyPlanIds, generalPlanIds] = await Promise.all([
+      loadActivePlanIds('monthly_plans'),
+      loadActivePlanIds('general_plans'),
+    ]);
     const [monthly, general, staff, aliases] = await Promise.all([
-      supabase.from('monthly_plan_rows').select('supervisor_id,supervisor_name').is('supervisor_id', null).not('supervisor_name', 'is', null),
-      supabase.from('general_plan_rows').select('supervisor_name').not('supervisor_name', 'is', null),
+      monthlyPlanIds.length
+        ? supabase.from('monthly_plan_rows').select('supervisor_id,supervisor_name').in('plan_id', monthlyPlanIds).is('supervisor_id', null).not('supervisor_name', 'is', null)
+        : Promise.resolve({ data: [], error: null }),
+      generalPlanIds.length
+        ? supabase.from('general_plan_rows').select('supervisor_name').in('plan_id', generalPlanIds).not('supervisor_name', 'is', null)
+        : Promise.resolve({ data: [], error: null }),
       supabase.from('employees').select('id,full_name,category,job_title').order('full_name'),
       supabase.from('supervisor_aliases').select('alias_normalised'),
     ]);

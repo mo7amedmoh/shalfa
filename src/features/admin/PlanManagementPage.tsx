@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import { z } from 'zod';
 import { loadXlsx } from '../../lib/xlsx';
-import { customPlanTypeSchema, type CustomPlanType } from '../../domain/customPlans';
+import { assertUniquePlanName, customPlanCreateSchema, customPlanTypeSchema, describeDatabaseError, type CustomPlanType } from '../../domain/customPlans';
 import type { UserProfile } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
 import { CustomPlanTypeDialog } from '../plans/CustomPlanTypeDialog';
@@ -23,8 +23,11 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
   const queryClient = useQueryClient();
   const [dialogGroup, setDialogGroup] = useState<'monthly' | 'general' | null>(null);
   const [message, setMessage] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [showInactive, setShowInactive] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [updatingTypeId, setUpdatingTypeId] = useState<string | null>(null);
   const types = useQuery({ queryKey: ['custom-plan-types'], queryFn: loadTypes });
 
   async function handleExportAllPlans() {
@@ -43,32 +46,57 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
   }
 
   async function updateType(type: CustomPlanType, active: boolean) {
-    if (!supabase) return;
-    const word = active ? 'استعادة' : 'إخفاء';
-    if (window.prompt(`اكتب ${word} للتأكيد:`) !== word) return;
-    const { error } = await supabase.from('custom_plan_types').update({ is_active: active }).eq('id', type.id);
+    setActionError('');
+    setUpdatingTypeId(type.id);
+    try {
+      if (!supabase) throw new Error('يلزم إعداد Supabase.');
+      const { error } = await supabase.from('custom_plan_types').update({ is_active: active }).eq('id', type.id);
+      if (error) throw error;
+      await queryClient.invalidateQueries({ queryKey: ['custom-plan-types'] });
+    } catch (error) {
+      console.error('Custom plan status update failed', error);
+      setActionError(`تعذر تحديث حالة الخطة: ${describeDatabaseError(error)}`);
+    } finally {
+      setUpdatingTypeId(null);
+    }
+  }
+
+  async function renameType(type: CustomPlanType, name: string) {
+    setActionError('');
+    if (!supabase) throw new Error('يلزم إعداد Supabase.');
+    const parsedName = customPlanCreateSchema.shape.name.parse(name);
+    const { data: currentTypes, error: listError } = await supabase.from('custom_plan_types').select('id,name');
+    if (listError) throw listError;
+    assertUniquePlanName(parsedName, currentTypes ?? [], type.id);
+    const { error } = await supabase.from('custom_plan_types').update({ name: parsedName }).eq('id', type.id);
     if (error) throw error;
     await queryClient.invalidateQueries({ queryKey: ['custom-plan-types'] });
   }
 
   async function deleteType(type: CustomPlanType) {
-    if (!supabase) return;
-    if (window.prompt('اكتب حذف للتأكيد:') !== 'حذف') return;
-    const { data: plans, error: plansError } = await supabase.from('custom_plans').select('id,period').eq('type_id', type.id);
-    if (plansError) throw plansError;
-    const planIds = (plans ?? []).map((plan) => plan.id);
-    const { data: rows, error: rowsError } = planIds.length
-      ? await supabase.from('custom_plan_rows').select('*').in('plan_id', planIds)
-      : { data: [], error: null };
-    if (rowsError) throw rowsError;
-    const XLSX = await loadXlsx();
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(plans ?? []), 'الفترات');
-    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows ?? []), 'الصفوف');
-    XLSX.writeFile(book, `نسخة-احتياطية-${type.name}.xlsx`);
-    const { error } = await supabase.from('custom_plan_types').delete().eq('id', type.id);
-    if (error) throw error;
-    await queryClient.invalidateQueries({ queryKey: ['custom-plan-types'] });
+    if (window.prompt(`اكتب حذف لتأكيد الحذف النهائي للخطة "${type.name}":`) !== 'حذف') return;
+    setActionError('');
+    try {
+      if (!supabase) throw new Error('يلزم إعداد Supabase.');
+      const { data: plans, error: plansError } = await supabase.from('custom_plans').select('id,period').eq('type_id', type.id);
+      if (plansError) throw plansError;
+      const planIds = (plans ?? []).map((plan) => plan.id);
+      const { data: rows, error: rowsError } = planIds.length
+        ? await supabase.from('custom_plan_rows').select('*').in('plan_id', planIds)
+        : { data: [], error: null };
+      if (rowsError) throw rowsError;
+      const XLSX = await loadXlsx();
+      const book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(plans ?? []), 'الفترات');
+      XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows ?? []), 'الصفوف');
+      XLSX.writeFile(book, `نسخة-احتياطية-${type.name}.xlsx`);
+      const { error } = await supabase.from('custom_plan_types').delete().eq('id', type.id);
+      if (error) throw error;
+      await queryClient.invalidateQueries({ queryKey: ['custom-plan-types'] });
+    } catch (error) {
+      console.error('Custom plan deletion failed', error);
+      setActionError(`تعذر حذف الخطة: ${describeDatabaseError(error)}`);
+    }
   }
 
   async function checkSchema() {
@@ -88,6 +116,7 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
       <button type="button" onClick={() => void checkSchema()} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">فحص المخطط</button>
     </div>
     {message && <p role="status" className="rounded-lg bg-slate-50 p-3 text-sm">{message}</p>}
+    {actionError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{actionError}</p>}
     <section className="card flex flex-wrap items-center justify-between gap-4 p-5">
       <div>
         <h3 className="font-bold">تصدير جميع الخطط</h3>
@@ -112,21 +141,75 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
         <button type="button" onClick={() => setDialogGroup('general')} className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800">+ إضافة خطة عامة</button>
       </div>
     </section>
-    <section className="card grid gap-3 p-5"><h3 className="font-bold">الخطط النشطة</h3>
-      {active.map((type) => <PlanItem key={type.id} type={type} onHide={() => void updateType(type, false)} onDelete={() => void deleteType(type)} />)}
-      {!active.length && <p className="text-sm text-slate-500">لا توجد خطط مخصصة نشطة.</p>}
+    <section className="card grid gap-3 p-5"><h3 className="font-bold">الخطط المفعّلة</h3>
+      {active.map((type) => <PlanItem key={type.id} type={type} updating={updatingTypeId !== null} onSetActive={(value) => void updateType(type, value)} onRename={(name) => renameType(type, name)} onDelete={() => void deleteType(type)} />)}
+      {!active.length && <p className="text-sm text-slate-500">لا توجد خطط مفعّلة.</p>}
     </section>
-    <section className="card grid gap-3 p-5"><h3 className="font-bold">خطط مخفية</h3>
-      {hidden.map((type) => <PlanItem key={type.id} type={type} onRestore={() => void updateType(type, true)} />)}
-      {!hidden.length && <p className="text-sm text-slate-500">لا توجد خطط مخفية.</p>}
+    <section className="card grid gap-3 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-bold">الخطط غير المفعّلة ({hidden.length})</h3>
+        <label className="inline-flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />
+          إظهار الخطط غير المفعّلة
+        </label>
+      </div>
+      {showInactive && hidden.map((type) => <PlanItem key={type.id} type={type} updating={updatingTypeId !== null} onSetActive={(value) => void updateType(type, value)} onRename={(name) => renameType(type, name)} onDelete={() => void deleteType(type)} />)}
+      {showInactive && !hidden.length && <p className="text-sm text-slate-500">لا توجد خطط غير مفعّلة.</p>}
     </section>
     {dialogGroup && <CustomPlanTypeDialog profile={profile} group={dialogGroup} onClose={() => setDialogGroup(null)} />}
   </section>;
 }
 
-function PlanItem({ type, onHide, onRestore, onDelete }: { type: CustomPlanType; onHide?: () => void; onRestore?: () => void; onDelete?: () => void }) {
-  return <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 py-2 text-sm">
-    <span>{type.name} · {type.group_key === 'monthly' ? 'شهرية' : 'عامة'} · {type.cadence === 'monthly' ? 'شهرية' : 'سنوية'}</span>
-    <span className="flex gap-2">{onHide && <button type="button" onClick={onHide} className="text-amber-700">إخفاء</button>}{onRestore && <button type="button" onClick={onRestore} className="text-brand-700">استعادة</button>}{onDelete && <button type="button" onClick={onDelete} className="text-rose-700">حذف</button>}</span>
+function PlanItem({ type, updating, onSetActive, onRename, onDelete }: {
+  type: CustomPlanType;
+  updating: boolean;
+  onSetActive: (active: boolean) => void;
+  onRename: (name: string) => Promise<void>;
+  onDelete: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(type.name);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function saveName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError('');
+    setSaving(true);
+    try {
+      await onRename(name);
+      setEditing(false);
+    } catch (reason) {
+      console.error('Custom plan rename failed', reason);
+      setError(reason instanceof z.ZodError ? reason.issues[0]?.message ?? 'تحقق من الاسم.' : describeDatabaseError(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <div className="grid gap-2 border-b border-slate-100 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+    <div>
+      {editing
+        ? <form onSubmit={(event) => void saveName(event)} className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor={`plan-name-${type.id}`}>اسم الخطة</label>
+          <input id={`plan-name-${type.id}`} autoFocus value={name} onChange={(event) => setName(event.target.value)} maxLength={120} className="min-w-52 rounded-lg border border-slate-300 px-3 py-2" />
+          <button type="submit" disabled={saving} className="rounded-lg bg-brand-700 px-3 py-2 font-semibold text-white disabled:opacity-50">{saving ? 'جارٍ الحفظ…' : 'حفظ'}</button>
+          <button type="button" disabled={saving} onClick={() => { setName(type.name); setError(''); setEditing(false); }} className="rounded-lg border border-slate-300 px-3 py-2">إلغاء</button>
+        </form>
+        : <div className="flex flex-wrap items-center gap-2">
+          <span>{type.name} · {type.group_key === 'monthly' ? 'شهرية' : 'عامة'} · {type.cadence === 'monthly' ? 'شهرية' : 'سنوية'}</span>
+          <button type="button" onClick={() => { setName(type.name); setError(''); setEditing(true); }} className="text-brand-700 underline">إعادة تسمية</button>
+        </div>}
+      {!type.is_active && <span className="mt-1 inline-block w-fit rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">غير مفعّلة</span>}
+      {error && <p role="alert" className="mt-1 text-rose-700">{error}</p>}
+    </div>
+    <div className="flex flex-wrap items-center gap-3">
+      <fieldset className="flex gap-3">
+        <legend className="sr-only">حالة الخطة {type.name}</legend>
+        <label className="inline-flex items-center gap-1"><input type="radio" name={`plan-active-${type.id}`} checked={type.is_active} disabled={updating} onChange={() => onSetActive(true)} /> مفعّلة</label>
+        <label className="inline-flex items-center gap-1"><input type="radio" name={`plan-active-${type.id}`} checked={!type.is_active} disabled={updating} onChange={() => onSetActive(false)} /> غير مفعّلة</label>
+      </fieldset>
+      <button type="button" onClick={onDelete} className="text-xs text-rose-700 underline">حذف نهائي</button>
+    </div>
   </div>;
 }

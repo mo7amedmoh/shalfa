@@ -47,6 +47,14 @@ export function assertUniqueActiveName(name: string, types: readonly Pick<Custom
   }
 }
 
+export function assertUniquePlanName(name: string, types: readonly Pick<CustomPlanType, 'id' | 'name'>[], ignoreId?: string): void {
+  const normalised = normalisePlanName(name);
+  if (!normalised) throw new Error('اسم الخطة مطلوب.');
+  if (types.some((type) => type.id !== ignoreId && normalisePlanName(type.name) === normalised)) {
+    throw new Error('يوجد نوع خطة بهذا الاسم.');
+  }
+}
+
 export function buildCustomMenu(types: readonly CustomPlanType[], group: 'monthly' | 'general') {
   return types
     .filter((type) => type.is_active && type.group_key === group)

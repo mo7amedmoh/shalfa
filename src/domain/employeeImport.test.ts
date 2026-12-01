@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  findDuplicateEmployeeImportKeys,
   parseEmployeeImportRows,
   suggestEmployeeImportColumnMap,
 } from './employeeImport';
@@ -41,6 +42,30 @@ describe('employee import parsing', () => {
       review_name: 'نعم',
       status: 'terminated',
     });
+  });
+
+  it.each([
+    ['فني', 'technician'],
+    [' فني ', 'technician'],
+    ['فنيين', 'technician'],
+    ['فنيّة', 'technician'],
+    ['فَنِّي', 'technician'],
+    ['فنى', 'technician'],
+    ['فني صيانة', 'technician'],
+    ['مهندسة', 'engineer'],
+    ['مهندس كهربائي', 'engineer'],
+    ['مشرفات', 'supervisor'],
+    ['إدارية', 'admin_staff'],
+    ['سائقين', 'driver'],
+    ['عاملات نظافة', 'cleaner'],
+    ['حارس المدرسة', 'gatekeeper'],
+  ])('normalizes Arabic employee category "%s"', (category, expected) => {
+      const [row] = parseEmployeeImportRows([{
+        'اسم الموظف': 'موظف تجريبي',
+        'الفئة الوظيفية': category,
+      }]);
+
+      expect(row.category).toBe(expected);
   });
 
   it('suggests editable column mappings from Arabic and English headings', () => {
@@ -86,5 +111,29 @@ describe('employee import parsing', () => {
       category: 'driver',
       status: 'active',
     });
+  });
+
+  it('finds duplicate employee-number and normalized residence keys with other row names', () => {
+    const rows = parseEmployeeImportRows([
+      { 'اسم الموظف': 'الأول', 'الرقم الوظيفي': ' E-12 ', 'رقم الإقامة': '١٢٣٤٥٦٧٨٩٠' },
+      { 'اسم الموظف': 'الثاني', 'الرقم الوظيفي': 'E-12', 'رقم الإقامة': '۱۲۳۴۵۶۷۸۹۰' },
+      { 'اسم الموظف': 'الثالث', 'رقم الإقامة': '١٢٣٤٥٦٧٨٩٠' },
+    ]);
+
+    expect(findDuplicateEmployeeImportKeys(rows, 1)).toEqual([
+      {
+        key: 'employee_no',
+        label: 'الرقم الوظيفي',
+        otherRows: [{ row: 2, employeeName: 'الثاني' }],
+      },
+      {
+        key: 'residence_no',
+        label: 'رقم الإقامة',
+        otherRows: [
+          { row: 2, employeeName: 'الثاني' },
+          { row: 3, employeeName: 'الثالث' },
+        ],
+      },
+    ]);
   });
 });

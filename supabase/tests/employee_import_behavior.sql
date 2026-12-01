@@ -14,6 +14,8 @@ declare
   preview_row jsonb;
   apply_result jsonb;
   matched_count integer;
+  category_text text;
+  expected_category text;
 begin
   select p.id into actor_id
   from public.profiles p
@@ -25,6 +27,50 @@ begin
     raise exception 'employee_import_behavior.sql requires an active admin or project-manager test profile';
   end if;
   perform set_config('request.jwt.claim.sub', actor_id::text, true);
+
+  foreach category_text in array array['فني', ' فني ', 'فنيين', 'فنيّة', 'فَنِّي', 'فنى', 'فني صيانة']
+  loop
+    preview := public.employee_import_preview(jsonb_build_array(jsonb_build_object(
+      'full_name', 'اختبار فئة ' || gen_random_uuid()::text,
+      'category', category_text
+    )));
+    preview_row := preview->'rows'->0;
+    if preview_row->'diff'->'category'->>'new' is distinct from 'technician'
+       or (preview_row->'errors') @> jsonb_build_array('الفئة الوظيفية غير معروفة') then
+      raise exception 'Arabic technician category "%" must normalize to technician', category_text;
+    end if;
+  end loop;
+
+  for category_text, expected_category in
+    select category, expected
+    from (values
+      ('مهندسة', 'engineer'),
+      ('مشرفات', 'supervisor'),
+      ('إدارية', 'admin_staff'),
+      ('سائقين', 'driver'),
+      ('عاملات نظافة', 'cleaner'),
+      ('حارس المدرسة', 'gatekeeper'),
+      ('مهندس كهربائي', 'engineer')
+    ) categories(category, expected)
+  loop
+    preview := public.employee_import_preview(jsonb_build_array(jsonb_build_object(
+      'full_name', 'اختبار فئة ' || gen_random_uuid()::text,
+      'category', category_text
+    )));
+    preview_row := preview->'rows'->0;
+    if preview_row->'diff'->'category'->>'new' is distinct from expected_category then
+      raise exception 'Arabic category "%" must normalize to %', category_text, expected_category;
+    end if;
+  end loop;
+
+  preview := public.employee_import_preview(jsonb_build_array(jsonb_build_object(
+    'full_name', 'اختبار فئة غير معروفة',
+    'category', 'مراقب ميداني'
+  )));
+  preview_row := preview->'rows'->0;
+  if not (preview_row->'errors') @> jsonb_build_array('الفئة الوظيفية غير معروفة') then
+    raise exception 'Unknown Arabic categories must remain unclassified';
+  end if;
 
   insert into public.employees (
     full_name, employee_no, job_title, category, department, phone, status
@@ -125,17 +171,14 @@ begin
     raise exception 'Linking a candidate must update the existing employee instead of creating a duplicate';
   end if;
 
-  select s.id into test_school_id
-  from public.schools s
-  where not exists (
-    select 1
-    from public.school_supervisor_assignments a
-    where a.school_id = s.id and a.service = 'maintenance' and a.valid_to is null
-  )
-  limit 1;
-  if test_school_id is null then
-    raise exception 'employee_import_behavior.sql requires an unassigned school fixture';
-  end if;
+  test_school_id := gen_random_uuid();
+  insert into public.schools (id, ministry_no, name, source_key)
+  values (
+    test_school_id,
+    'EMP-IMPORT-SCHOOL-' || gen_random_uuid()::text,
+    'مدرسة اختبار استيراد الموظفين',
+    'employee-import-test-' || test_school_id::text
+  );
   insert into public.employees (full_name, employee_no, category, status)
   values ('مشرف اختبار قبل', supervisor_no, 'supervisor', 'active')
   returning id into supervisor_employee_id;

@@ -3,7 +3,7 @@ import {
   LayoutDashboard, Settings2, Users, Package,
 } from 'lucide-react';
 import { buildCustomMenu, type CustomPlanType } from '../domain/customPlans';
-import { isPlanTypeSectionActive, type PlanSection } from '../domain/planSections';
+import { getPlanSectionDisplayName, isPlanTypeSectionActive, type PlanSection } from '../domain/planSections';
 import type { PermissionKey } from '../domain/permissions';
 
 export type NavigationLink = { label: string; path: string; permission: PermissionKey };
@@ -88,15 +88,21 @@ export function filterNavigation(
   return entries.flatMap((item) => {
     if (item.path) return grantedPermissions.has(item.permission!) ? [item] : [];
     const group = item.label === 'الخطط الشهرية' ? 'monthly' : item.label === 'الخطط العامة' ? 'general' : null;
-    const children = (item.children ?? []).filter((child) => {
-      if (!grantedPermissions.has(child.permission)) return false;
+    const children = (item.children ?? []).flatMap((child) => {
+      if (!grantedPermissions.has(child.permission)) return [];
       if (group === 'monthly' && child.path.startsWith('/plans/') && child.path !== '/plans/report') {
-        return isPlanTypeSectionActive(group, child.path.slice('/plans/'.length), planSections);
+        const key = child.path.slice('/plans/'.length);
+        return isPlanTypeSectionActive(group, key, planSections)
+          ? [{ ...child, label: getPlanSectionDisplayName(key, planSections) }]
+          : [];
       }
       if (group === 'general' && child.path.startsWith('/general-plans/')) {
-        return isPlanTypeSectionActive(group, child.path.slice('/general-plans/'.length), planSections);
+        const key = child.path.slice('/general-plans/'.length);
+        return isPlanTypeSectionActive(group, key, planSections)
+          ? [{ ...child, label: getPlanSectionDisplayName(key, planSections) }]
+          : [];
       }
-      return true;
+      return [child];
     });
     if (group) {
       children.push(...buildCustomMenu([...customTypes], group)

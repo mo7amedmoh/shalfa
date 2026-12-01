@@ -14,20 +14,13 @@ import type { UserProfile } from '../../lib/auth';
 import { useDisplayFormat } from '../../app/useDisplayFormat';
 import { usePermission, usePermissions } from '../../app/permissionContext';
 import { permissionKeys } from '../../domain/permissions';
-import { activePlanTypes } from '../../domain/planSections';
+import { activePlanTypes, getPlanSectionDisplayName } from '../../domain/planSections';
 import { ReportSummaryCard } from '../../components/ReportSummaryCard';
 import { loadDashboardCardSettings } from '../../lib/dashboardCards';
 import { supabase } from '../../lib/supabase';
 import { usePlanSections } from '../../lib/usePlanSections';
 import { InventoryShortageCard } from '../inventory/InventoryShortageCard';
 import { useDashboardData } from './useDashboardData';
-
-const serviceLabels: Record<PlanType, string> = {
-  maintenance: 'الصيانة والتكييف',
-  cleaning: 'النظافة',
-  security_safety: 'الأمن والسلامة',
-  elevators: 'المصاعد',
-};
 
 const serviceOrder: readonly PlanType[] = ['maintenance', 'cleaning', 'security_safety', 'elevators'];
 const reportKpiCardIds = [
@@ -130,7 +123,9 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
   const month = validMonth(searchParams.get('month'));
   const supervisorId = searchParams.get('supervisor') ?? '';
   const planSections = usePlanSections();
-  const visibleServiceOrder = activePlanTypes('monthly', serviceOrder, planSections.data ?? []);
+  const sections = planSections.data ?? [];
+  const visibleServiceOrder = activePlanTypes('monthly', serviceOrder, sections);
+  const serviceLabel = (type: PlanType) => getPlanSectionDisplayName(type, sections);
   const requestedServiceType = validService(searchParams.get('service'));
   const serviceType = requestedServiceType !== 'all' && !visibleServiceOrder.includes(requestedServiceType)
     ? 'all'
@@ -307,21 +302,21 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
       {showCard('inventory-shortage') && <InventoryShortageCard />}
 
       {showCard('schools-missing-supervisors') && (
-        <section className="card grid gap-3 p-4" aria-label="مدارس بلا مشرف صيانة أو نظافة">
+        <section className="card grid gap-3 p-4" aria-label={`مدارس بلا مشرف في ${serviceLabel('maintenance')} أو ${serviceLabel('cleaning')}`}>
           <div>
-            <h2 className="font-bold text-brand-900">مدارس بلا مشرف صيانة/نظافة</h2>
+            <h2 className="font-bold text-brand-900">مدارس بلا مشرف في {serviceLabel('maintenance')} / {serviceLabel('cleaning')}</h2>
             <p className="mt-1 text-xs text-slate-500">عدد المدارس التي لا تملك إسنادًا حاليًا لكل خدمة.</p>
           </div>
           {dashboard.supervisorCoverageLoading ? <CardSkeleton />
             : dashboard.supervisorCoverageError ? <CardError title="تعذر تحميل تغطية المشرفين" message={dashboard.supervisorCoverageError.message} />
               : dashboard.supervisorCoverage && <div className="grid gap-2 sm:grid-cols-2">
                 <Link to="/workforce/unassigned-schools?service=maintenance" className="rounded-lg border border-slate-200 p-3 hover:border-brand-500 hover:bg-slate-50">
-                  <span className="block text-sm font-semibold">بلا مشرف صيانة</span>
+                  <span className="block text-sm font-semibold">بلا مشرف في {serviceLabel('maintenance')}</span>
                   <strong className="mt-1 block text-2xl text-brand-900">{formatNumber(dashboard.supervisorCoverage.maintenanceMissing.length)}</strong>
                   <span className="text-xs text-brand-700 underline">فتح قائمة المدارس</span>
                 </Link>
                 <Link to="/workforce/unassigned-schools?service=cleaning" className="rounded-lg border border-slate-200 p-3 hover:border-brand-500 hover:bg-slate-50">
-                  <span className="block text-sm font-semibold">بلا مشرف نظافة</span>
+                  <span className="block text-sm font-semibold">بلا مشرف في {serviceLabel('cleaning')}</span>
                   <strong className="mt-1 block text-2xl text-brand-900">{formatNumber(dashboard.supervisorCoverage.cleaningMissing.length)}</strong>
                   <span className="text-xs text-brand-700 underline">فتح قائمة المدارس</span>
                 </Link>
@@ -379,7 +374,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
                 className="dashboard-filter"
               >
                 <option value="all">كل الخدمات</option>
-                {visibleServiceOrder.map((type) => <option key={type} value={type}>{serviceLabels[type]}</option>)}
+                {visibleServiceOrder.map((type) => <option key={type} value={type}>{serviceLabel(type)}</option>)}
               </select>
             </label>
             <button type="button" onClick={resetFilters} className="dashboard-filter-reset">
@@ -399,6 +394,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
           lateCount={dashboard.lateVisitCount}
           loading={dashboard.plansLoading}
           error={dashboard.plansError}
+          serviceLabel={serviceLabel}
           formatDate={formatDate}
           formatNumber={formatNumber}
         />
@@ -431,7 +427,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
                       متأخر: {formatNumber(lateVisitDeficit)} زيارة · {formatNumber(lateReportDeficit)} تقرير
                     </p>
                     <p className="dashboard-hero-total">{totalVisitSummary}</p>
-                    <p>الخدمات المتأخرة: {lateServices.map((service) => serviceLabels[service.planType]).join('، ')}</p>
+                    <p>الخدمات المتأخرة: {lateServices.map((service) => serviceLabel(service.planType)).join('، ')}</p>
                   </>
                 )}
                 <p>تم تنفيذ {formatNumber(dashboard.verdict.done)} من أصل {formatNumber(dashboard.verdict.planned)} زيارة مخططة حتى اليوم.</p>
@@ -583,7 +579,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
           if (!progress || !progress.planned) {
             return (
               <article key={type} className="card dashboard-card-enter dashboard-service-card">
-                <h3 className="font-bold text-slate-800">{serviceLabels[type]}</h3>
+                <h3 className="font-bold text-slate-800">{serviceLabel(type)}</h3>
                 <p className="mt-4 text-sm font-semibold text-slate-500">لا توجد خطة</p>
               </article>
             );
@@ -613,7 +609,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
           return (
             <article key={type} className="card dashboard-card-enter dashboard-service-card">
               <div className="dashboard-service-top">
-                <h3>{serviceLabels[type]}</h3>
+                <h3>{serviceLabel(type)}</h3>
                 {progress.visitStatus !== 'on-track' && progress.behind > 0 ? (
                   <Link
                     to={`/plans/report?${new URLSearchParams({
@@ -643,7 +639,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
                     <div
                       className="dashboard-service-track"
                       role="progressbar"
-                      aria-label={`نسبة ${label} المنجزة من خطة ${serviceLabels[type]}`}
+                      aria-label={`نسبة ${label} المنجزة من ${serviceLabel(type)}`}
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={Math.min(100, percent)}
@@ -692,7 +688,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
         <article className="card dashboard-card-enter dashboard-panel dashboard-supervisor-panel">
           <div className="dashboard-panel-head">
             <div>
-              <h2>التزام مشرفي الصيانة</h2>
+              <h2>التزام مشرفي قسم {serviceLabel('maintenance')}</h2>
               <p>الأعلى إنجازًا حتى اليوم</p>
             </div>
           </div>
@@ -704,7 +700,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
                 {dashboard.compliance.slice(0, 7).map(renderComplianceRow)}
               </div>
             ) : (
-              <p className="mt-4 text-sm text-slate-500">لا توجد زيارات صيانة مستحقة حتى اليوم.</p>
+              <p className="mt-4 text-sm text-slate-500">لا توجد زيارات مستحقة في {serviceLabel('maintenance')} حتى اليوم.</p>
             )}
           </div>
           <Link
@@ -1044,6 +1040,7 @@ function ReportFollowerDashboard({
   lateCount,
   loading,
   error,
+  serviceLabel,
   formatDate,
   formatNumber,
 }: {
@@ -1054,6 +1051,7 @@ function ReportFollowerDashboard({
   lateCount: number;
   loading: boolean;
   error: Error | null;
+  serviceLabel: (type: PlanType) => string;
   formatDate: (value: string) => string;
   formatNumber: (value: number) => string;
 }) {
@@ -1092,7 +1090,7 @@ function ReportFollowerDashboard({
                       className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 hover:text-brand-800"
                     >
                       <span className="min-w-0 break-words font-semibold text-slate-700">{item.schoolName}</span>
-                      <span className="text-slate-500">{serviceLabels[item.planType]} · {formatDate(item.plannedDate)}</span>
+                      <span className="text-slate-500">{serviceLabel(item.planType)} · {formatDate(item.plannedDate)}</span>
                       {item.supervisorName && <span className="w-full break-words text-xs text-slate-400">{item.supervisorName}</span>}
                     </Link>
                   </li>

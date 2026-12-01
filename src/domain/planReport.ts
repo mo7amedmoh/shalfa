@@ -135,6 +135,7 @@ export type SupervisorMetric = {
 
 export type LateItem = {
   id: string;
+  planType: ReportAxis;
   schoolName: string;
   ministryNumber: string;
   neighbourhood: string;
@@ -654,6 +655,7 @@ function buildLateItems(rows: readonly ReportPlanRow[], asOf: string): LateItem[
       const daysLate = dayDifference(lateSince, asOf);
       items.push({
         id: `${row.id}:${kind}`,
+        planType: row.planType,
         schoolName: row.schoolName,
         ministryNumber: row.ministryNumber,
         neighbourhood: row.neighbourhood,

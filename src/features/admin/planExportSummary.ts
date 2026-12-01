@@ -26,31 +26,35 @@ export type PlanSummaryRecord = {
 
 type SummaryColumn = { key: string; header: string };
 
-const fixedColumns: SummaryColumn[] = [
+function fixedColumns(sectionNames: Partial<Record<PlanSummaryCategory, string>>): SummaryColumn[] {
+  const header = (category: PlanSummaryCategory, action: string, fallback: string) =>
+    sectionNames[category] ? `${sectionNames[category]} - ${action}` : fallback;
+  return [
   { key: 'school', header: 'المدرسة' },
   { key: 'ministryNumber', header: 'الرقم الوزاري' },
-  { key: 'maintenanceEngineer', header: 'المهندس' },
-  { key: 'maintenanceDate', header: 'تاريخ خطة الصيانة' },
-  { key: 'maintenanceSupervisor', header: 'مشرف الصيانة' },
-  { key: 'maintenanceVisited', header: 'تمت الزيارة' },
-  { key: 'maintenanceReport', header: 'تم التقرير' },
-  { key: 'cleaningDate', header: 'تاريخ خطة النظافة' },
-  { key: 'cleaningSupervisor', header: 'مشرف النظافة' },
-  { key: 'cleaningVisited', header: 'تمت الزيارة' },
-  { key: 'cleaningReport', header: 'تم التقرير' },
-  { key: 'securityDate', header: 'تاريخ خطة الامن و السلامة' },
-  { key: 'securityContractor', header: 'مقاول الامن و السلامة' },
-  { key: 'securityVisited', header: 'تمت الزيارة' },
-  { key: 'securityReport', header: 'تم التقرير' },
-  { key: 'elevatorsDate', header: 'تاريخ خطة المصاعد' },
-  { key: 'elevatorsContractor', header: 'مقاول المصاعد' },
-  { key: 'elevatorsVisited', header: 'تمت الزيارة' },
-  { key: 'elevatorsReport', header: 'تم التقرير' },
-  { key: 'waterDate', header: 'تاريخ خطة توريد المياة' },
-  { key: 'waterVisited', header: 'تمت الزيارة' },
-  { key: 'sewageDate', header: 'تاريخ خطة النزح' },
-  { key: 'sewageVisited', header: 'تمت الزيارة' },
+  { key: 'maintenanceEngineer', header: header('maintenance', 'المهندس', 'المهندس') },
+  { key: 'maintenanceDate', header: header('maintenance', 'التاريخ', 'تاريخ خطة الصيانة') },
+  { key: 'maintenanceSupervisor', header: header('maintenance', 'المشرف', 'مشرف الصيانة') },
+  { key: 'maintenanceVisited', header: header('maintenance', 'تمت الزيارة', 'تمت الزيارة') },
+  { key: 'maintenanceReport', header: header('maintenance', 'تم التقرير', 'تم التقرير') },
+  { key: 'cleaningDate', header: header('cleaning', 'التاريخ', 'تاريخ خطة النظافة') },
+  { key: 'cleaningSupervisor', header: header('cleaning', 'المشرف', 'مشرف النظافة') },
+  { key: 'cleaningVisited', header: header('cleaning', 'تمت الزيارة', 'تمت الزيارة') },
+  { key: 'cleaningReport', header: header('cleaning', 'تم التقرير', 'تم التقرير') },
+  { key: 'securityDate', header: header('security', 'التاريخ', 'تاريخ خطة الامن و السلامة') },
+  { key: 'securityContractor', header: header('security', 'المقاول', 'مقاول الامن و السلامة') },
+  { key: 'securityVisited', header: header('security', 'تمت الزيارة', 'تمت الزيارة') },
+  { key: 'securityReport', header: header('security', 'تم التقرير', 'تم التقرير') },
+  { key: 'elevatorsDate', header: header('elevators', 'التاريخ', 'تاريخ خطة المصاعد') },
+  { key: 'elevatorsContractor', header: header('elevators', 'المقاول', 'مقاول المصاعد') },
+  { key: 'elevatorsVisited', header: header('elevators', 'تمت الزيارة', 'تمت الزيارة') },
+  { key: 'elevatorsReport', header: header('elevators', 'تم التقرير', 'تم التقرير') },
+  { key: 'waterDate', header: header('water', 'التاريخ', 'تاريخ خطة توريد المياة') },
+  { key: 'waterVisited', header: header('water', 'تمت الزيارة', 'تمت الزيارة') },
+  { key: 'sewageDate', header: header('sewage', 'التاريخ', 'تاريخ خطة النزح') },
+  { key: 'sewageVisited', header: header('sewage', 'تمت الزيارة', 'تمت الزيارة') },
 ];
+}
 
 const categoryColumns: Record<PlanSummaryCategory, Partial<Record<keyof PlanSummaryRecord, string>>> = {
   maintenance: {
@@ -112,13 +116,16 @@ function appendValue(target: Record<string, string>, key: string, value: unknown
   target[key] = target[key] ? `${target[key]}\n${next}` : next;
 }
 
-export function buildPlanSummary(records: readonly PlanSummaryRecord[]) {
+export function buildPlanSummary(
+  records: readonly PlanSummaryRecord[],
+  sectionNames: Partial<Record<PlanSummaryCategory, string>> = {},
+) {
   const extraTypes = [...new Set(records
     .filter((record) => !record.category && record.extraType)
     .map((record) => record.extraType!))]
     .sort((left, right) => left.localeCompare(right, 'ar'));
   const columns = [
-    ...fixedColumns,
+    ...fixedColumns(sectionNames),
     ...extraTypes.flatMap((name) => extraFields.map(({ suffix, label }) => ({
       key: `extra:${name}:${suffix}`,
       header: `${name} - ${label}`,

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { loadXlsx } from '../../lib/xlsx';
 import { assertUniquePlanName, customPlanCreateSchema, customPlanTypeSchema, describeDatabaseError, type CustomPlanType } from '../../domain/customPlans';
 import { buildPlanVisibilityGroups, canManagePlanVisibility, type PlanVisibilityItem } from '../../domain/planVisibility';
+import { assertUniquePlanSectionName, planSectionSchema } from '../../domain/planSections';
 import type { UserProfile } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
 import { usePlanSections } from '../../lib/usePlanSections';
@@ -30,6 +31,7 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
   const [exportMessage, setExportMessage] = useState('');
   const [exporting, setExporting] = useState(false);
   const [updatingVisibilityId, setUpdatingVisibilityId] = useState<string | null>(null);
+  const [renamingSectionKey, setRenamingSectionKey] = useState<string | null>(null);
   const canManageVisibility = canManagePlanVisibility(profile.role);
   const planSections = usePlanSections();
   const types = useQuery({ queryKey: ['custom-plan-types'], queryFn: loadTypes });
@@ -88,9 +90,47 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
     const { data: currentTypes, error: listError } = await supabase.from('custom_plan_types').select('id,name');
     if (listError) throw listError;
     assertUniquePlanName(parsedName, currentTypes ?? [], type.id);
+    const { data: sections, error: sectionsError } = await supabase.from('plan_sections')
+      .select('key,kind,display_name,is_active,sort_order,updated_at');
+    if (sectionsError) throw sectionsError;
+    assertUniquePlanSectionName(parsedName, planSectionSchema.array().parse(sections), [], undefined);
     const { error } = await supabase.from('custom_plan_types').update({ name: parsedName }).eq('id', type.id);
     if (error) throw error;
     await queryClient.invalidateQueries({ queryKey: ['custom-plan-types'] });
+  }
+
+  async function renameSection(key: string, name: string) {
+    setActionError('');
+    setMessage('');
+    setRenamingSectionKey(key);
+    try {
+      if (!canManageVisibility) throw new Error('إعادة تسمية الأقسام متاحة للأدمن ومدير المشروع فقط.');
+      if (!supabase) throw new Error('يلزم إعداد Supabase.');
+      const parsedName = customPlanCreateSchema.shape.name.parse(name);
+      const [sectionsResult, typesResult] = await Promise.all([
+        supabase.from('plan_sections').select('key,kind,display_name,is_active,sort_order,updated_at'),
+        supabase.from('custom_plan_types').select('name'),
+      ]);
+      if (sectionsResult.error) throw sectionsResult.error;
+      if (typesResult.error) throw typesResult.error;
+      const sections = planSectionSchema.array().parse(sectionsResult.data);
+      const uniqueName = assertUniquePlanSectionName(
+        parsedName,
+        sections,
+        (typesResult.data ?? []).map((type) => type.name),
+        key,
+      );
+      const { data, error } = await supabase.from('plan_sections')
+        .update({ display_name: uniqueName }).eq('key', key).select('key').maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('لم يتم العثور على القسم المطلوب.');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['plan-sections'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-settings-hub'] }),
+      ]);
+    } finally {
+      setRenamingSectionKey(null);
+    }
   }
 
   async function deleteType(type: CustomPlanType) {
@@ -179,11 +219,21 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
             <section key={group.kind} className="grid gap-2">
               <h4 className="text-sm font-bold text-brand-800">{group.label}</h4>
               {group.items.map((item) => {
-                const disabled = !canManageVisibility || updatingVisibilityId !== null;
+                const disabled = !canManageVisibility || updatingVisibilityId !== null || renamingSectionKey !== null;
+                if (item.source === 'section') {
+                  return <PlanSectionItem
+                    key={item.id}
+                    item={item}
+                    canRename={canManageVisibility}
+                    disabled={disabled}
+                    onRename={(name) => renameSection(item.targetId, name)}
+                    onToggle={(active) => updateVisibility(item, active)}
+                  />;
+                }
                 return <div key={item.id} className="flex items-center justify-between gap-4 border-b border-slate-100 py-3 last:border-0">
                   <div className="min-w-0">
                     <p className="font-semibold text-slate-800">{item.name}</p>
-                    <p className="text-xs text-slate-500">{item.source === 'section' ? 'قسم ثابت' : 'خطة مخصصة'}</p>
+                    <p className="text-xs text-slate-500">خطة مخصصة</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className={`text-xs font-semibold ${item.isActive ? 'text-emerald-700' : 'text-slate-500'}`}>
@@ -273,6 +323,68 @@ function PlanItem({ type, onRename, onDelete }: {
     </div>
     <div className="flex flex-wrap items-center gap-3">
       <button type="button" onClick={onDelete} className="text-xs text-rose-700 underline">حذف نهائي</button>
+    </div>
+  </div>;
+}
+
+function PlanSectionItem({ item, canRename, disabled, onRename, onToggle }: {
+  item: PlanVisibilityItem;
+  canRename: boolean;
+  disabled: boolean;
+  onRename: (name: string) => Promise<void>;
+  onToggle: (active: boolean) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(item.name);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function saveName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError('');
+    setSaving(true);
+    try {
+      await onRename(name);
+      setEditing(false);
+    } catch (reason) {
+      console.error('Plan section rename failed', reason);
+      setError(reason instanceof z.ZodError ? reason.issues[0]?.message ?? 'تحقق من الاسم.' : describeDatabaseError(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 py-3 last:border-0">
+    <div className="min-w-0">
+      {editing
+        ? <form onSubmit={(event) => void saveName(event)} className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor={`section-name-${item.targetId}`}>اسم القسم</label>
+          <input id={`section-name-${item.targetId}`} autoFocus value={name} onChange={(event) => setName(event.target.value)} maxLength={120} className="min-w-52 rounded-lg border border-slate-300 px-3 py-2" />
+          <button type="submit" disabled={saving || disabled} className="rounded-lg bg-brand-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? 'جارٍ الحفظ…' : 'حفظ'}</button>
+          <button type="button" disabled={saving} onClick={() => { setName(item.name); setError(''); setEditing(false); }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">إلغاء</button>
+        </form>
+        : <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-slate-800">{item.name}</span>
+          {canRename && <button type="button" disabled={disabled} onClick={() => { setName(item.name); setError(''); setEditing(true); }} className="text-sm text-brand-700 underline disabled:opacity-50">إعادة تسمية</button>}
+        </div>}
+      <p className="text-xs text-slate-500">قسم ثابت</p>
+      {error && <p role="alert" className="mt-1 text-sm text-rose-700">{error}</p>}
+    </div>
+    <div className="flex shrink-0 items-center gap-2">
+      <span className={`text-xs font-semibold ${item.isActive ? 'text-emerald-700' : 'text-slate-500'}`}>
+        {item.isActive ? 'مفعّلة' : 'معطّلة'}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={item.isActive}
+        aria-label={`${item.isActive ? 'إيقاف' : 'تفعيل'} ${item.name}`}
+        disabled={disabled}
+        onClick={() => void onToggle(!item.isActive)}
+        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700 disabled:cursor-not-allowed disabled:opacity-60 ${item.isActive ? 'bg-emerald-600' : 'bg-slate-400'}`}
+      >
+        <span aria-hidden="true" className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${item.isActive ? 'right-0.5' : 'left-0.5'}`} />
+      </button>
     </div>
   </div>;
 }

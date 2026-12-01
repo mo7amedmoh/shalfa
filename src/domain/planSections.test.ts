@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { activePlanTypes, isPlanSectionActive, isPlanTypeSectionActive, type PlanSection } from './planSections';
+import {
+  activePlanTypes,
+  assertUniquePlanSectionName,
+  getPlanSectionDisplayName,
+  isPlanSectionActive,
+  isPlanTypeSectionActive,
+  type PlanSection,
+} from './planSections';
 
 const section = (key: string, kind: PlanSection['kind'], is_active: boolean): PlanSection => ({
   key,
@@ -24,5 +31,20 @@ describe('plan section activation', () => {
 
     expect(isPlanTypeSectionActive('general', 'sewage_removal', sections)).toBe(false);
     expect(isPlanTypeSectionActive('general', 'water_supply', sections)).toBe(true);
+  });
+
+  it('uses the database display name, defaults missing sections, and rejects duplicate names across both plan kinds', () => {
+    const sections = [
+      { ...section('maintenance', 'monthly', true), display_name: 'خطة الصيانة المعدلة' },
+      { ...section('gardening', 'general', true), display_name: 'البستنة' },
+    ];
+
+    expect(getPlanSectionDisplayName('maintenance', sections)).toBe('خطة الصيانة المعدلة');
+    expect(getPlanSectionDisplayName('cleaning', sections)).toBe('خطة النظافة');
+    expect(getPlanSectionDisplayName('sewage_removal', sections)).toBe('نزح مخلفات الصرف الصحي');
+    expect(assertUniquePlanSectionName('  قسم جديد  ', sections, ['خطة خاصة'], 'maintenance')).toBe('قسم جديد');
+    expect(() => assertUniquePlanSectionName('  البستنة  ', sections, [], 'maintenance')).toThrow('يوجد قسم أو خطة مخصصة بهذا الاسم.');
+    expect(() => assertUniquePlanSectionName('خطة خاصة', sections, ['خطة خاصة'], 'maintenance')).toThrow('يوجد قسم أو خطة مخصصة بهذا الاسم.');
+    expect(() => assertUniquePlanSectionName('   ', sections, [], 'maintenance')).toThrow('اسم القسم مطلوب.');
   });
 });

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { supabase } from '../../lib/supabase';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
 import { resolvePlanSupervisor } from '../../domain/schoolSupervisors';
-import { isPlanTypeSectionActive } from '../../domain/planSections';
+import { getPlanSectionDisplayName, isPlanTypeSectionActive } from '../../domain/planSections';
 import { loadPlanSections } from '../../lib/activePlanIds';
 import {
   buildPlanSummary,
@@ -91,23 +91,6 @@ async function fetchAllPages<T>(loadPage: (from: number, to: number) => Promise<
     from += page.length;
   }
 }
-
-const monthlyTypeNames: Record<string, string> = {
-  maintenance: 'الصيانة',
-  cleaning: 'النظافة',
-  security_safety: 'الأمن والسلامة',
-  elevators: 'المصاعد',
-};
-const generalTypeNames: Record<string, string> = {
-  gardening: 'البستنة',
-  landscaping: 'التنسيق',
-  sewage_removal: 'نزح مخلفات الصرف الصحي',
-  sewage_waste: 'نزح مخلفات الصرف الصحي',
-  water_supply: 'توريد المياه',
-  tank_washing: 'غسيل الخزانات',
-  pest_control: 'مكافحة الآفات ورش المبيدات',
-  annual_readiness: 'خطط الاستعداد السنوية',
-};
 
 function monthlyCategory(planType: string): PlanSummaryCategory | null {
   if (planType === 'maintenance') return 'maintenance';
@@ -281,7 +264,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
       school: row.school,
       periodKey: periodKey('monthly', plan?.month ?? 'غير محدد'),
       category,
-      extraType: category ? undefined : (plan ? monthlyTypeNames[plan.plan_type] ?? plan.plan_type : 'خطة شهرية غير معروفة'),
+      extraType: category ? undefined : (plan ? getPlanSectionDisplayName(plan.plan_type, planSections) : 'خطة شهرية غير معروفة'),
       plannedDate: row.planned_date,
       engineerName: row.engineer_name,
       responsibleName: resolvedSupervisorName(row, plan?.plan_type ?? ''),
@@ -300,7 +283,7 @@ export async function exportAllPlans(): Promise<ExportCounts> {
       school: row.school,
       periodKey: periodKey('general', plan?.year ?? 'غير محدد'),
       category,
-      extraType: category ? undefined : (plan ? generalTypeNames[plan.plan_type] ?? plan.plan_type : 'خطة عامة غير معروفة'),
+      extraType: category ? undefined : (plan ? getPlanSectionDisplayName(plan.plan_type, planSections) : 'خطة عامة غير معروفة'),
       plannedDate: row.planned_date,
       engineerName: row.engineer_name,
       responsibleName: resolvedSupervisorName(row, plan?.plan_type ?? ''),
@@ -331,7 +314,14 @@ export async function exportAllPlans(): Promise<ExportCounts> {
     }));
   }
 
-  const summary = buildPlanSummary(records);
+  const summary = buildPlanSummary(records, {
+    maintenance: getPlanSectionDisplayName('maintenance', planSections),
+    cleaning: getPlanSectionDisplayName('cleaning', planSections),
+    security: getPlanSectionDisplayName('security_safety', planSections),
+    elevators: getPlanSectionDisplayName('elevators', planSections),
+    water: getPlanSectionDisplayName('water_supply', planSections),
+    sewage: getPlanSectionDisplayName('sewage_waste', planSections),
+  });
   const ExcelJS = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'شلفا لإدارة المرافق';

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildPlanReportView, type ReportPlanRow } from '../../domain/planReport';
+import type { PlanSection } from '../../domain/planSections';
 import { buildReportData } from './reportData';
 
 const row = (id: string, values: Partial<ReportPlanRow> = {}): ReportPlanRow => ({
@@ -26,9 +27,9 @@ const row = (id: string, values: Partial<ReportPlanRow> = {}): ReportPlanRow => 
 
 const formatNumber = (value: string | number) => String(value);
 
-function reportData(rows: ReportPlanRow[], asOf = '2026-11-10') {
+function reportData(rows: ReportPlanRow[], asOf = '2026-11-10', sections: PlanSection[] = []) {
   const view = buildPlanReportView(rows, '2026-11', asOf);
-  return buildReportData(view, rows, '2026-11', asOf, formatNumber);
+  return buildReportData(view, rows, '2026-11', asOf, formatNumber, sections);
 }
 
 describe('monthly report presentation data', () => {
@@ -83,8 +84,22 @@ describe('monthly report presentation data', () => {
     ]);
 
     expect(data.lateItems).toMatchObject([
-      { id: 'maintenance-late:visit', service: 'الصيانة والتكييف', kind: 'زيارة', supervisorName: 'مشرف الصيانة' },
+      { id: 'maintenance-late:visit', service: 'خطة الصيانة', kind: 'زيارة', supervisorName: 'مشرف الصيانة' },
     ]);
+  });
+
+  it('uses configured fixed section names in report summaries and late-item labels', () => {
+    const data = reportData([row('maintenance-late')], '2026-11-10', [{
+      key: 'maintenance',
+      kind: 'monthly',
+      display_name: 'التكييف والصيانة',
+      is_active: true,
+      sort_order: 1,
+      updated_at: '',
+    }]);
+
+    expect(data.services.find((service) => service.id === 'maintenance')?.label).toBe('التكييف والصيانة');
+    expect(data.lateItems[0]?.service).toBe('التكييف والصيانة');
   });
 
   it('cuts the actual cumulative line off at the as-of date and continues the forecast', () => {

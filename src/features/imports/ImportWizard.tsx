@@ -12,6 +12,8 @@ import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { supabase } from '../../lib/supabase';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
 import type { CurrentSchoolSupervisors } from '../../domain/schoolSupervisors';
+import { getPlanSectionDisplayName, type PlanSection } from '../../domain/planSections';
+import { usePlanSections } from '../../lib/usePlanSections';
 
 type ImportTarget =
   | { kind: 'monthly'; planType: PlanType }
@@ -92,27 +94,11 @@ const monthlyNames: Record<PlanType, { date: string; assignment: string }> = {
   security_safety: { date: 'تاريخ الأمن و السلامة', assignment: 'شركة الأمن و السلامة' },
   elevators: { date: 'تاريخ المصاعد', assignment: 'شركة المصاعد' },
 };
-const monthlyLabels: Record<PlanType, string> = {
-  maintenance: 'الصيانة والتكييف',
-  cleaning: 'النظافة',
-  security_safety: 'الأمن والسلامة',
-  elevators: 'المصاعد',
-};
 const generalNames: Record<string, { date: string; notes?: string }> = {
   water_supply: { date: 'تاريخ توريد المياه', notes: 'ملاحظات توريد مياة' },
   sewage_waste: { date: 'تاريخ النزح', notes: 'ملاحظات النزح' },
   sewage_removal: { date: 'تاريخ النزح', notes: 'ملاحظات النزح' },
 };
-const generalLabels: Record<GeneralPlanType, string> = {
-  gardening: 'البستنة',
-  landscaping: 'التنسيق',
-  sewage_waste: 'نزح مخلفات الصرف الصحي',
-  water_supply: 'توريد المياه',
-  tank_washing: 'غسيل الخزانات',
-  pest_control: 'مكافحة الآفات ورش المبيدات',
-  annual_readiness: 'خطط الاستعداد السنوية',
-};
-
 function fieldsFor(target: ImportTarget): Field[] {
   if (target.kind === 'monthly') {
     const service = monthlyNames[target.planType];
@@ -176,9 +162,9 @@ async function downloadWorkbook(name: string, rows: unknown[][]) {
   URL.revokeObjectURL(url);
 }
 
-function targetLabel(target: ImportTarget): string {
-  if (target.kind === 'monthly') return `الخطة الشهرية: ${monthlyLabels[target.planType]}`;
-  if (target.kind === 'general') return `الخطة العامة: ${generalLabels[target.planType]}`;
+function targetLabel(target: ImportTarget, sections: readonly PlanSection[] = []): string {
+  if (target.kind === 'monthly') return `الخطة الشهرية: ${getPlanSectionDisplayName(target.planType, sections)}`;
+  if (target.kind === 'general') return `الخطة العامة: ${getPlanSectionDisplayName(target.planType, sections)}`;
   return target.kind === 'cleaners' ? 'تسكين العمالة' : 'تسكين البوابين';
 }
 
@@ -221,6 +207,7 @@ export function ImportWizardLauncher({ target, profile }: { target: ImportTarget
 
 function ImportWizard({ target, profile, onClose }: { target: ImportTarget; profile: UserProfile | null; onClose: () => void }) {
   const canImport = usePermission('plans.import');
+  const planSections = usePlanSections();
   const fields = useMemo(() => fieldsFor(target), [target]);
   const [step, setStep] = useState<'upload' | 'map' | 'preview' | 'report'>('upload');
   const [fileName, setFileName] = useState('');
@@ -928,7 +915,7 @@ function ImportWizard({ target, profile, onClose }: { target: ImportTarget; prof
     <div className="fixed inset-0 z-[1000] overflow-y-auto bg-slate-950/50 p-3 sm:p-8" role="dialog" aria-modal="true" aria-label="استيراد Excel">
       <section className="mx-auto grid max-h-[92vh] max-w-6xl grid-rows-[auto_1fr_auto] overflow-hidden rounded-2xl bg-white shadow-2xl">
         <header className="flex items-center justify-between border-b border-slate-200 p-4 sm:p-6">
-          <div><h2 className="text-xl font-bold text-brand-900">استيراد البيانات</h2><p className="mt-1 text-sm text-slate-500">{targetLabel(target)}</p></div>
+          <div><h2 className="text-xl font-bold text-brand-900">استيراد البيانات</h2><p className="mt-1 text-sm text-slate-500">{targetLabel(target, planSections.data)}</p></div>
           <button type="button" onClick={onClose} aria-label="إغلاق" className="rounded-lg p-2 hover:bg-slate-100"><X size={20} /></button>
         </header>
         <div className="overflow-auto p-4 sm:p-6">

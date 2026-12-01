@@ -28,7 +28,7 @@ export function describeDatabaseError(error: unknown): string {
   const reason = error as { code?: string; message?: string };
   if (reason.code === '42703' || reason.code === 'PGRST204') return 'مخطط قاعدة البيانات قديم؛ طبّق ترحيل الخطط المخصصة 202611060005_custom_plan_group_and_audit.sql.';
   if (reason.code === '42501') return 'ليس لديك صلاحية تنفيذ هذه العملية وفق سياسات الوصول.';
-  if (reason.code === '23505') return 'يوجد اسم خطة أو فترة خطة مكررة.';
+  if (reason.code === '23505') return 'يوجد اسم قسم أو خطة مكررة.';
   if (reason.code === '23514') return 'قيمة في الطلب تخالف قيد قاعدة البيانات.';
   return reason.message ?? 'تعذر تنفيذ العملية.';
 }

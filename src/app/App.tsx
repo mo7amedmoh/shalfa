@@ -17,6 +17,7 @@ import { customPlanTypeSchema, type CustomPlanType } from '../domain/customPlans
 import { canUseReportTools, reportTools } from '../domain/reportTools';
 import { permissionKeys, type PermissionKey } from '../domain/permissions';
 import { usePlanSections } from '../lib/usePlanSections';
+import { getPlanSectionDisplayName } from '../domain/planSections';
 import { adminNavigation, filterNavigation, navigation } from './navigation';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 
@@ -231,7 +232,13 @@ function AppShell({
       const found = item.children?.find((child) => child.path === location.pathname);
       if (found) return found.label;
     }
-    if (location.pathname.startsWith('/general-plans/')) return 'الخطة العامة';
+    if (location.pathname.startsWith('/general-plans/')) {
+      return getPlanSectionDisplayName(location.pathname.slice('/general-plans/'.length), planSections.data ?? []);
+    }
+    if (location.pathname.startsWith('/plans/') && location.pathname !== '/plans/report'
+      && !location.pathname.startsWith('/plans/custom/')) {
+      return getPlanSectionDisplayName(location.pathname.slice('/plans/'.length), planSections.data ?? []);
+    }
     if (location.pathname.startsWith('/plans/')) return 'الخطط الشهرية';
     if (location.pathname.startsWith('/kpi/')) return 'مؤشرات الأداء';
     if (location.pathname.startsWith('/placement/')) return 'أعمال إدارية';
@@ -245,7 +252,7 @@ function AppShell({
     if (location.pathname === '/admin/school-cleanup') return 'تنظيف المدارس';
     if (location.pathname === '/admin/users') return 'المستخدمون والصلاحيات';
     return 'منصة إدارة المرافق المدرسية';
-  }, [location.pathname, visibleAdminNavigation, visibleNavigation]);
+  }, [location.pathname, planSections.data, visibleAdminNavigation, visibleNavigation]);
 
   useEffect(() => {
     setSidebarOpen(false);

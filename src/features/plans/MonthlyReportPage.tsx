@@ -21,7 +21,7 @@ import { exportReportPdf } from '../../lib/reportPdf';
 import { excludeIneligibleSupervisor } from '../../domain/schoolSupervisors';
 import { isSupervisorEligibleEmployee } from '../../domain/workforce';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
-import { isPlanTypeSectionActive, planSectionStatusKey, type PlanSection } from '../../domain/planSections';
+import { getPlanSectionDisplayName, isPlanTypeSectionActive, planSectionStatusKey, type PlanSection } from '../../domain/planSections';
 import { usePlanSections } from '../../lib/usePlanSections';
 import { useReportData } from './reportData';
 import { defaultReportLayout, getReportLayout, normalizeReportLayout, reportSections, type ReportLayoutItem } from './reportSections';
@@ -46,10 +46,7 @@ const employeeSchema = z.object({
 const gatekeeperNameSchema = z.object({ full_name: z.string() });
 const cleanerSchema = z.object({ school_id: z.string().uuid() });
 type LoadedReport = { current: ReportPlanRow[]; previous: ReportPlanRow[] };
-const axes = [
-  { value: 'maintenance', label: 'الصيانة والتكييف' }, { value: 'cleaning', label: 'النظافة' },
-  { value: 'elevators', label: 'المصاعد' }, { value: 'security_safety', label: 'الأمن والسلامة' },
-] as const;
+const axes = ['maintenance', 'cleaning', 'elevators', 'security_safety'] as const;
 const EMPTY_ROWS: ReportPlanRow[] = [];
 const EMPTY_SECTIONS: PlanSection[] = [];
 
@@ -160,7 +157,8 @@ export function MonthlyReportPage({ fixture }: { fixture?: LoadedReport } = {}) 
   const sectionStatus = planSectionStatusKey(sections);
   const axisOptions: Array<{ value: ReportAxisFilter; label: string }> = [
     { value: 'all', label: 'جميع الخدمات' },
-    ...axes.filter(({ value }) => isPlanTypeSectionActive('monthly', value, sections)),
+    ...axes.filter((value) => isPlanTypeSectionActive('monthly', value, sections))
+      .map((value) => ({ value, label: getPlanSectionDisplayName(value, sections) })),
   ];
   const [searchParams] = useSearchParams();
   const [month, setMonth] = useState(() => initialReportMonth(searchParams.get('month')));
@@ -199,8 +197,15 @@ export function MonthlyReportPage({ fixture }: { fixture?: LoadedReport } = {}) 
     ? []
     : filterPlanReportRows((report.data?.previous ?? []).filter((row) => isPlanTypeSectionActive('monthly', row.planType, sections)), { month: previousMonth(month), axis: effectiveAxis, engineerId, supervisorId, neighbourhood }),
   [report.data, month, effectiveAxis, engineerId, supervisorId, neighbourhood, actionFilter, sections]);
-  const view = useMemo(() => buildPlanReportView(filtered, month, asOf, previous), [filtered, month, asOf, previous]);
-  const data = useReportData(view, filtered, month, asOf, formatNumber);
+  const view = useMemo(() => {
+    const reportView = buildPlanReportView(filtered, month, asOf, previous);
+    return {
+      ...reportView,
+      axes: reportView.axes.map((item) => ({ ...item, label: getPlanSectionDisplayName(item.axis, sections) })),
+      lateItems: reportView.lateItems.map((item) => ({ ...item, axis: getPlanSectionDisplayName(item.planType, sections) })),
+    };
+  }, [filtered, month, asOf, previous, sections]);
+  const data = useReportData(view, filtered, month, asOf, formatNumber, sections);
   useEffect(() => {
     let active = true;
     void supabase?.auth.getUser().then(async ({ data: auth }) => {

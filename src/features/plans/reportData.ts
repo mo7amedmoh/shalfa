@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { buildPlanReportView, summarizePlanReport, type AxisSummary, type PlanReportView, type ReportPlanRow } from '../../domain/planReport';
+import { getPlanSectionDisplayName, type PlanSection } from '../../domain/planSections';
 
 export type ReportFormatNumber = (value: string | number) => string;
 export type ReportService = {
@@ -19,16 +20,15 @@ export type ReportData = {
   Header?: unknown; Services?: unknown; Summary?: unknown; Supervisors?: unknown; Cumulative?: unknown; Reports?: unknown;
 };
 
-const labels: Record<string, string> = { maintenance: 'الصيانة والتكييف', cleaning: 'النظافة', security_safety: 'الأمن والسلامة', elevators: 'المصاعد' };
 const formatDate = (date: string, formatNumber: ReportFormatNumber) => formatNumber(`${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`);
 const formatMonth = (month: string, formatNumber: ReportFormatNumber) => `${new Intl.DateTimeFormat('ar-SA', { month: 'long' }).format(new Date(`${month}-01T00:00:00Z`))} ${formatNumber(month.slice(0, 4))}`;
 
-function service(axis: AxisSummary, expectedVisits: number): ReportService {
+function service(axis: AxisSummary, expectedVisits: number, sections: readonly PlanSection[]): ReportService {
   const overallPercent = axis.planned ? ((axis.visited + axis.reportsDone) / (2 * axis.planned)) * 100 : 0;
   const expectedPercent = axis.planned ? (expectedVisits / axis.planned) * 100 : 0;
   const gap = overallPercent - expectedPercent;
   return {
-    id: axis.axis, label: labels[axis.axis], planned: axis.planned, visited: axis.visited,
+    id: axis.axis, label: getPlanSectionDisplayName(axis.axis, sections), planned: axis.planned, visited: axis.visited,
     visitRemaining: Math.max(0, axis.planned - axis.visited), visitPercent: axis.visitPercent,
     reportsDone: axis.reportsDone, reportRemaining: Math.max(0, axis.planned - axis.reportsDone),
     reportPercent: axis.reportPercent, overallPercent, expectedVisits,
@@ -48,11 +48,18 @@ function reportSupervisor(supervisor: PlanReportView['supervisors'][number]): Re
   };
 }
 
-export function buildReportData(view: PlanReportView, rows: readonly ReportPlanRow[], month: string, asOf: string, formatNumber: ReportFormatNumber): ReportData {
+export function buildReportData(
+  view: PlanReportView,
+  rows: readonly ReportPlanRow[],
+  month: string,
+  asOf: string,
+  formatNumber: ReportFormatNumber,
+  sections: readonly PlanSection[] = [],
+): ReportData {
   const services = (['maintenance', 'cleaning', 'security_safety', 'elevators'] as const).map((id) => {
     const axis = view.axes.find((item) => item.axis === id)!;
     const expectedVisits = summarizePlanReport(rows.filter((row) => row.planType === id), month, asOf).expectedVisits;
-    return service(axis, expectedVisits);
+    return service(axis, expectedVisits, sections);
   });
   const totalAxis = services.reduce((total, item) => ({ ...total, planned: total.planned + item.planned, visited: total.visited + item.visited, visitRemaining: total.visitRemaining + item.visitRemaining, reportsDone: total.reportsDone + item.reportsDone, reportRemaining: total.reportRemaining + item.reportRemaining }), { planned: 0, visited: 0, visitRemaining: 0, reportsDone: 0, reportRemaining: 0 });
   const totalOverall = totalAxis.planned ? ((totalAxis.visited + totalAxis.reportsDone) / (2 * totalAxis.planned)) * 100 : 0;
@@ -90,7 +97,7 @@ export function buildReportData(view: PlanReportView, rows: readonly ReportPlanR
     lateItems: maintenanceView.lateItems.slice(0, 60).map((item) => ({
       id: item.id,
       schoolName: item.schoolName,
-      service: labels[item.axis] ?? item.axis,
+      service: getPlanSectionDisplayName(item.planType, sections),
       kind: item.kind === 'visit' ? 'زيارة' : 'تقرير',
       plannedDate: item.plannedDate,
       lateSince: item.lateSince,
@@ -101,6 +108,13 @@ export function buildReportData(view: PlanReportView, rows: readonly ReportPlanR
   };
 }
 
-export function useReportData(view: PlanReportView, rows: readonly ReportPlanRow[], month: string, asOf: string, formatNumber: ReportFormatNumber): ReportData {
-  return useMemo(() => buildReportData(view, rows, month, asOf, formatNumber), [view, rows, month, asOf, formatNumber]);
+export function useReportData(
+  view: PlanReportView,
+  rows: readonly ReportPlanRow[],
+  month: string,
+  asOf: string,
+  formatNumber: ReportFormatNumber,
+  sections: readonly PlanSection[] = [],
+): ReportData {
+  return useMemo(() => buildReportData(view, rows, month, asOf, formatNumber, sections), [view, rows, month, asOf, formatNumber, sections]);
 }

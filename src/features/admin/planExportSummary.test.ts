@@ -97,4 +97,11 @@ describe('buildPlanSummary', () => {
     expect(matchCustomPlanCategory('غسيل خزانات المياه')).toBeNull();
     expect(matchCustomPlanCategory('خطة غير مصنفة')).toBeNull();
   });
+
+  it('uses configured fixed section names in export column headers', () => {
+    const summary = buildPlanSummary([], { maintenance: 'الصيانة الفنية' });
+
+    expect(summary.columns.find(({ key }) => key === 'maintenanceDate')?.header)
+      .toBe('الصيانة الفنية - التاريخ');
+  });
 });

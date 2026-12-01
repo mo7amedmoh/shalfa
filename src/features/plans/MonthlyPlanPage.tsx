@@ -26,7 +26,7 @@ import { resolveEligibleSchoolSupervisor } from '../../domain/schoolSupervisors'
 import { isSchoolGatekeeperJobTitle, isSupervisorEligibleEmployee } from '../../domain/workforce';
 import type { ScheduleAssignment } from '../../domain/planScheduler';
 import type { PlanType } from '../../domain/types';
-import { planSectionStatusKey, type PlanSection } from '../../domain/planSections';
+import { getPlanSectionDisplayName, planSectionStatusKey, type PlanSection } from '../../domain/planSections';
 import type { UserProfile } from '../../lib/auth';
 import { fetchAllPages, supabase } from '../../lib/supabase';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
@@ -107,13 +107,6 @@ function supervisorRowFor(row: PlanRow, candidates?: CandidateData) {
     useSheetFallback: candidates?.useSheetSupervisorFallback ?? true,
   };
 }
-
-const planTitles: Record<PlanType, string> = {
-  maintenance: 'الصيانة',
-  cleaning: 'النظافة',
-  security_safety: 'الأمن والسلامة',
-  elevators: 'المصاعد',
-};
 
 async function loadCandidates(): Promise<CandidateData> {
   if (!supabase) return { schools: [], currentSupervisors: new Map(), employeeById: new Map(), useSheetSupervisorFallback: true, eligibility: null, excludedSupervisorNames: [], excludedSupervisorIds: [] };
@@ -220,6 +213,7 @@ export function MonthlyPlanPage({ planType, profile }: { planType: PlanType; pro
   const candidates = useQuery({ queryKey: ['monthly-plan-candidates'], queryFn: loadCandidates });
   const planSections = usePlanSections();
   const sections = planSections.data ?? [];
+  const planDisplayName = getPlanSectionDisplayName(planType, sections);
   const sectionStatus = planSectionStatusKey(sections);
   const plans = useQuery({
     queryKey: ['monthly-plans', planType, sectionStatus],
@@ -621,9 +615,9 @@ export function MonthlyPlanPage({ planType, profile }: { planType: PlanType; pro
     setMessage('');
     try {
       const includesContractor = planType === 'security_safety' || planType === 'elevators';
-      await exportBrandedXlsx(`خطة-${planTitles[planType]}-${activePlan.plan_month.slice(0, 7)}.xlsx`, [{
+      await exportBrandedXlsx(`${planDisplayName}-${activePlan.plan_month.slice(0, 7)}.xlsx`, [{
         name: 'الخطة',
-        title: `خطة ${planTitles[planType]} - ${activePlan.plan_month.slice(0, 7)}`,
+        title: `${planDisplayName} - ${activePlan.plan_month.slice(0, 7)}`,
         columns: [
           'الرقم الوزاري', 'اسم المدرسة', 'الموعد المخطط',
           ...(includesContractor ? ['الشركة'] : []),
@@ -664,7 +658,7 @@ export function MonthlyPlanPage({ planType, profile }: { planType: PlanType; pro
     <div className="monthly-plan-page grid gap-5">
       <section className="flex flex-wrap items-end justify-between gap-3">
         <div><p className="text-sm text-slate-500">الخطط الشهرية · متابعة المدارس والإنجاز</p>
-        <h2 className="mt-1 text-2xl font-bold text-brand-900">خطة {planTitles[planType]}</h2></div>
+        <h2 className="mt-1 text-2xl font-bold text-brand-900">{planDisplayName}</h2></div>
         <div className="flex flex-wrap gap-2"><ImportWizardLauncher target={{ kind: 'monthly', planType }} profile={profile} />
           {activePlan && canCreate && <><button type="button" onClick={() => deletePlan.mutate({ rowsOnly: true })} className="rounded-lg border border-rose-300 px-3 py-2 text-sm text-rose-800">مسح صفوف الخطة</button><button type="button" onClick={() => deletePlan.mutate({ rowsOnly: false })} className="rounded-lg bg-rose-700 px-3 py-2 text-sm text-white">حذف الخطة</button></>}</div>
       </section>

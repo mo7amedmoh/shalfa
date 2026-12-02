@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { dashboardAccessForPermissions } from '../../domain/dashboardAccess';
+import { dashboardWorkforceSummarySchema, type DashboardWorkforceSummary } from '../../domain/dashboardWorkforceSummary';
 import { usePermissions } from '../../app/permissionContext';
 import { cleanerShortageSchools, countDashboardActions, eligibleSchoolsMissingClassCount, schoolsWithSizeClassDifference, staffingRowsForEligibleSchools, summarizeDashboardServices, summarizeSupervisorCompliance, summarizeWorkforce, type DashboardCleanerShortageSchool, type DashboardStaffingRow, type WorkforceSummary } from '../../domain/dashboard';
 import { DEFAULT_STAFFING_RULES, mergeStaffingRules, SCHOOL_SIZES } from '../../domain/staffing';
@@ -165,6 +166,7 @@ type DashboardKpi = {
 };
 type DashboardActivity = { id: number; at: string; message: string };
 export type DashboardFilter = { month: string; supervisorId: string; serviceType: PlanType | 'all' };
+export type DashboardDataOptions = { workforceSummaryEnabled?: boolean };
 
 const EMPTY_PLAN_ROWS: DashboardPlanRow[] = [];
 
@@ -281,6 +283,13 @@ async function loadSupervisorCoverage(): Promise<SupervisorCoverage> {
     maintenanceMissing: schools.filter((school) => !assignments.get(school.id)?.maintenance_supervisor_id),
     cleaningMissing: schools.filter((school) => !assignments.get(school.id)?.cleaning_supervisor_id),
   };
+}
+
+async function loadWorkforceSummary(): Promise<DashboardWorkforceSummary> {
+  if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
+  const { data, error } = await supabase.rpc('workforce_summary');
+  if (error) throw error;
+  return dashboardWorkforceSummarySchema.parse(data);
 }
 
 async function loadStaffingData(): Promise<StaffingData> {
@@ -460,7 +469,11 @@ async function loadRecentActivity(month: string): Promise<DashboardActivity[]> {
     .slice(0, 15);
 }
 
-export function useDashboardData(profile: UserProfile | null, filters: DashboardFilter) {
+export function useDashboardData(
+  profile: UserProfile | null,
+  filters: DashboardFilter,
+  options: DashboardDataOptions = {},
+) {
   const permissions = usePermissions(dashboardPermissionKeys);
   const access = dashboardAccessForPermissions(permissions);
   const permissionFingerprint = [...permissions].sort().join(',');
@@ -488,6 +501,12 @@ export function useDashboardData(profile: UserProfile | null, filters: Dashboard
     queryKey: ['dashboard-supervisor-coverage', profile?.id, permissionFingerprint],
     queryFn: loadSupervisorCoverage,
     enabled: permissions.has('workforce.view'),
+    staleTime: 60_000,
+  });
+  const workforceSummary = useQuery({
+    queryKey: ['dashboard-workforce-summary', profile?.id, permissionFingerprint],
+    queryFn: loadWorkforceSummary,
+    enabled: options.workforceSummaryEnabled === true && permissions.has('workforce.view'),
     staleTime: 60_000,
   });
   const syncTime = useQuery({
@@ -598,6 +617,11 @@ export function useDashboardData(profile: UserProfile | null, filters: Dashboard
     supervisorCoverage: permissions.has('workforce.view') ? supervisorCoverage.data ?? null : null,
     supervisorCoverageLoading: permissions.has('workforce.view') && supervisorCoverage.isLoading,
     supervisorCoverageError: supervisorCoverage.error,
+    workforceSummary: permissions.has('workforce.view') ? workforceSummary.data ?? null : null,
+    workforceSummaryLoading: options.workforceSummaryEnabled === true
+      && permissions.has('workforce.view')
+      && workforceSummary.isLoading,
+    workforceSummaryError: workforceSummary.error,
     deliverableSummary: access.deliverables ? deliverableSummary : null,
     latestKpi: access.kpi ? latestKpi.data ?? null : null,
     recentActivity: access.activity ? activity.data ?? [] : [],

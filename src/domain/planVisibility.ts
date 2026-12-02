@@ -20,6 +20,10 @@ export function canManagePlanVisibility(role: string): boolean {
   return role === 'admin' || role === 'project_manager';
 }
 
+export function canDeletePlanSection(role: string, isActive: boolean): boolean {
+  return !isActive && canManagePlanVisibility(role);
+}
+
 export function buildPlanVisibilityGroups(
   sections: readonly PlanSection[],
   customTypes: readonly CustomPlanType[],

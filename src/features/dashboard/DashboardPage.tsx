@@ -1,13 +1,16 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Children, isValidElement, useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CalendarClock, ClipboardList, FileCheck2, UsersRound } from 'lucide-react';
 import { z } from 'zod';
 import type { PlanType } from '../../domain/types';
+import { dashboardAccessForPermissions } from '../../domain/dashboardAccess';
 import {
   defaultDashboardCardSettings,
+  groupDashboardCardSections,
   isDashboardCardVisible,
   type DashboardCardId,
+  type DashboardCardLayoutSectionId,
 } from '../../domain/dashboardCards';
 import { formatArabicCount, type ArabicCountForms } from '../../domain/arabicCount';
 import type { UserProfile } from '../../lib/auth';
@@ -20,6 +23,7 @@ import { loadDashboardCardSettings } from '../../lib/dashboardCards';
 import { supabase } from '../../lib/supabase';
 import { usePlanSections } from '../../lib/usePlanSections';
 import { InventoryShortageCard } from '../inventory/InventoryShortageCard';
+import { DashboardWorkforceSummaryPanel } from './DashboardWorkforceSummary';
 import { useDashboardData } from './useDashboardData';
 
 const serviceOrder: readonly PlanType[] = ['maintenance', 'cleaning', 'security_safety', 'elevators'];
@@ -114,6 +118,45 @@ async function loadLatestReportKpiSnapshot(): Promise<ReportKpiSnapshot | null> 
   return data ? reportKpiSnapshotSchema.parse(data) : null;
 }
 
+function DashboardSectionLayout({
+  order,
+  children,
+}: {
+  order: readonly DashboardCardLayoutSectionId[];
+  children: ReactNode;
+}) {
+  const sectionsById = new Map<DashboardCardLayoutSectionId, ReactNode>();
+  Children.forEach(children, (child) => {
+    if (!isValidElement<{ 'data-dashboard-section'?: DashboardCardLayoutSectionId }>(child)) return;
+    const sectionId = child.props['data-dashboard-section'];
+    if (sectionId) sectionsById.set(sectionId, child);
+  });
+
+  return (
+    <div className="dashboard-layout-grid flex w-full flex-col gap-5">
+      {groupDashboardCardSections(order).map((group) => {
+        const sections = group.sections.flatMap(({ id }) => {
+          const section = sectionsById.get(id);
+          return section ? [section] : [];
+        });
+        if (sections.length === 0) return null;
+        if (group.width === 'half' && sections.length === 2) {
+          return (
+            <div key={group.sections[0]?.id} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {sections}
+            </div>
+          );
+        }
+        return (
+          <div key={group.sections[0]?.id} className="w-full">
+            {sections}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function DashboardPage({ profile = null }: { profile?: UserProfile | null }) {
   const { formatDate, formatDateTime, formatNumber } = useDisplayFormat();
   const canViewAudit = usePermission('audit.view');
@@ -130,10 +173,18 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
   const serviceType = requestedServiceType !== 'all' && !visibleServiceOrder.includes(requestedServiceType)
     ? 'all'
     : requestedServiceType;
-  const dashboard = useDashboardData(profile, { month, supervisorId, serviceType });
   const cardSettings = useQuery({
     queryKey: ['dashboard-card-settings'],
     queryFn: loadDashboardCardSettings,
+  });
+  const workforceSummaryVisible = !cardSettings.isLoading && isDashboardCardVisible(
+    'workforce-summary',
+    cardSettings.data ?? defaultDashboardCardSettings,
+    dashboardAccessForPermissions(permissions),
+    permissions,
+  );
+  const dashboard = useDashboardData(profile, { month, supervisorId, serviceType }, {
+    workforceSummaryEnabled: workforceSummaryVisible,
   });
   const showCard = (id: DashboardCardId) => !cardSettings.isLoading && isDashboardCardVisible(
     id,
@@ -141,6 +192,7 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
     dashboard.access,
     permissions,
   );
+  const cardOrder = cardSettings.data?.order ?? defaultDashboardCardSettings.order;
   const showLateVisits = showCard('action-late-visits');
   const showVisitsWithoutReport = showCard('action-visit-no-report');
   const showCleanerShortage = showCard('action-cleaner-shortage');
@@ -299,31 +351,6 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
         </p>
       )}
 
-      {showCard('inventory-shortage') && <InventoryShortageCard />}
-
-      {showCard('schools-missing-supervisors') && (
-        <section className="card grid gap-3 p-4" aria-label={`مدارس بلا مشرف في ${serviceLabel('maintenance')} أو ${serviceLabel('cleaning')}`}>
-          <div>
-            <h2 className="font-bold text-brand-900">مدارس بلا مشرف في {serviceLabel('maintenance')} / {serviceLabel('cleaning')}</h2>
-            <p className="mt-1 text-xs text-slate-500">عدد المدارس التي لا تملك إسنادًا حاليًا لكل خدمة.</p>
-          </div>
-          {dashboard.supervisorCoverageLoading ? <CardSkeleton />
-            : dashboard.supervisorCoverageError ? <CardError title="تعذر تحميل تغطية المشرفين" message={dashboard.supervisorCoverageError.message} />
-              : dashboard.supervisorCoverage && <div className="grid gap-2 sm:grid-cols-2">
-                <Link to="/workforce/unassigned-schools?service=maintenance" className="rounded-lg border border-slate-200 p-3 hover:border-brand-500 hover:bg-slate-50">
-                  <span className="block text-sm font-semibold">بلا مشرف في {serviceLabel('maintenance')}</span>
-                  <strong className="mt-1 block text-2xl text-brand-900">{formatNumber(dashboard.supervisorCoverage.maintenanceMissing.length)}</strong>
-                  <span className="text-xs text-brand-700 underline">فتح قائمة المدارس</span>
-                </Link>
-                <Link to="/workforce/unassigned-schools?service=cleaning" className="rounded-lg border border-slate-200 p-3 hover:border-brand-500 hover:bg-slate-50">
-                  <span className="block text-sm font-semibold">بلا مشرف في {serviceLabel('cleaning')}</span>
-                  <strong className="mt-1 block text-2xl text-brand-900">{formatNumber(dashboard.supervisorCoverage.cleaningMissing.length)}</strong>
-                  <span className="text-xs text-brand-700 underline">فتح قائمة المدارس</span>
-                </Link>
-              </div>}
-        </section>
-      )}
-
       <section className="dashboard-filterbar card">
         <div className="dashboard-filter-disclosure">
           <div className="dashboard-filter-heading">
@@ -350,58 +377,48 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
             </label>
           </div>
           {filtersOpen && (
-          <div id="dashboard-extra-filters" className="dashboard-filter-fields">
-            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-500">
-              المشرف
-              <select
-                aria-label="تصفية حسب المشرف"
-                value={supervisorId}
-                onChange={(event) => updateFilter('supervisor', event.target.value, '')}
-                className="dashboard-filter"
-              >
-                <option value="">كل المشرفين</option>
-                {dashboard.supervisors.map((supervisor) => (
-                  <option key={supervisor.id} value={supervisor.id}>{supervisor.name}</option>
-                ))}
-              </select>
-            </label>
-            <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-500">
-              الخدمة
-              <select
-                aria-label="تصفية حسب الخدمة"
-                value={serviceType}
-                onChange={(event) => updateFilter('service', event.target.value, 'all')}
-                className="dashboard-filter"
-              >
-                <option value="all">كل الخدمات</option>
-                {visibleServiceOrder.map((type) => <option key={type} value={type}>{serviceLabel(type)}</option>)}
-              </select>
-            </label>
-            <button type="button" onClick={resetFilters} className="dashboard-filter-reset">
-              إعادة ضبط الفلاتر
-            </button>
-          </div>
+            <div id="dashboard-extra-filters" className="dashboard-filter-fields">
+              <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-500">
+                المشرف
+                <select
+                  aria-label="تصفية حسب المشرف"
+                  value={supervisorId}
+                  onChange={(event) => updateFilter('supervisor', event.target.value, '')}
+                  className="dashboard-filter"
+                >
+                  <option value="">كل المشرفين</option>
+                  {dashboard.supervisors.map((supervisor) => (
+                    <option key={supervisor.id} value={supervisor.id}>{supervisor.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid min-w-0 gap-1 text-xs font-semibold text-slate-500">
+                الخدمة
+                <select
+                  aria-label="تصفية حسب الخدمة"
+                  value={serviceType}
+                  onChange={(event) => updateFilter('service', event.target.value, 'all')}
+                  className="dashboard-filter"
+                >
+                  <option value="all">كل الخدمات</option>
+                  {visibleServiceOrder.map((type) => <option key={type} value={type}>{serviceLabel(type)}</option>)}
+                </select>
+              </label>
+              <button type="button" onClick={resetFilters} className="dashboard-filter-reset">
+                إعادة ضبط الفلاتر
+              </button>
+            </div>
           )}
         </div>
       </section>
 
-      {showCard('report-follower') && (
-        <ReportFollowerDashboard
-          month={dashboard.month}
-          serviceType={serviceType}
-          supervisorId={supervisorId}
-          lateItems={dashboard.lateItems}
-          lateCount={dashboard.lateVisitCount}
-          loading={dashboard.plansLoading}
-          error={dashboard.plansError}
-          serviceLabel={serviceLabel}
-          formatDate={formatDate}
-          formatNumber={formatNumber}
-        />
-      )}
-
+      <DashboardSectionLayout order={cardOrder}>
       {showCard('plan-summary') && (
-      <section className={`dashboard-hero card dashboard-card-enter ${verdictTone}`} aria-label="ملخص أداء الخطة">
+      <section
+        className={`dashboard-hero card dashboard-card-enter min-w-0 ${verdictTone}`}
+        data-dashboard-section="section-plan-summary"
+        aria-label="ملخص أداء الخطة"
+      >
         {dashboard.plansLoading ? <CardSkeleton /> : dashboard.plansError
           ? <CardError title="تعذر تحميل ملخص الخطة" message={dashboard.plansError.message} />
           : dashboard.verdict.status === 'no-plan' ? (
@@ -482,7 +499,11 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
       )}
 
       {showAnyAction && (
-      <section className="dashboard-section" aria-labelledby="dashboard-actions-title">
+      <section
+        className="dashboard-section min-w-0"
+        data-dashboard-section="section-daily-follow-up"
+        aria-labelledby="dashboard-actions-title"
+      >
         <div className="dashboard-section-head">
           <h2 id="dashboard-actions-title">متابعة اليوم</h2>
           <p>الإجراءات التي تحتاج انتباهك</p>
@@ -566,7 +587,11 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
       )}
 
       {showCard('service-progress') && (
-      <section className="dashboard-section" aria-labelledby="dashboard-services-title">
+      <section
+        className="dashboard-section min-w-0"
+        data-dashboard-section="section-service-progress"
+        aria-labelledby="dashboard-services-title"
+      >
         <div className="dashboard-section-head">
           <h2 id="dashboard-services-title">أداء الخدمات</h2>
           <p>المنجز مقارنة بمستهدف الشهر</p>
@@ -665,7 +690,11 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
       )}
 
       {showReportKpiCards && (
-        <section className="grid gap-3" aria-label="مؤشرات تحليل البلاغات">
+        <section
+          className="grid min-w-0 gap-3"
+          data-dashboard-section="section-report-kpi-summary"
+          aria-label="مؤشرات تحليل البلاغات"
+        >
           <h2 className="text-lg font-bold text-brand-900">ملخص أداء البلاغات</h2>
           {reportKpiSnapshot.isLoading ? <CardSkeleton />
             : reportKpiSnapshot.error ? <CardError title="تعذر تحميل مؤشرات تحليل البلاغات" message={reportKpiSnapshot.error.message} />
@@ -682,10 +711,11 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
         </section>
       )}
 
-      {(showCard('supervisor-performance') || showCard('workforce-coverage')) && (
-      <section className="dashboard-operations dashboard-stagger items-stretch" aria-label="الأداء التشغيلي">
-        {showCard('supervisor-performance') && (
-        <article className="card dashboard-card-enter dashboard-panel dashboard-supervisor-panel">
+      {showCard('supervisor-performance') && (
+        <article
+          className="card dashboard-card-enter dashboard-panel dashboard-supervisor-panel"
+          data-dashboard-section="section-supervisor-performance"
+        >
           <div className="dashboard-panel-head">
             <div>
               <h2>التزام مشرفي قسم {serviceLabel('maintenance')}</h2>
@@ -710,10 +740,13 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
             عرض الجميع ←
           </Link>
         </article>
-        )}
+      )}
 
-        {showCard('workforce-coverage') && (
-        <article className="card dashboard-card-enter dashboard-panel dashboard-workforce-panel">
+      {showCard('workforce-coverage') && (
+        <article
+          className="card dashboard-card-enter dashboard-panel dashboard-workforce-panel"
+          data-dashboard-section="section-workforce-coverage"
+        >
           <div className="dashboard-panel-head">
             <div>
               <h2>تغطية القوى العاملة</h2>
@@ -773,24 +806,13 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
             تفصيل الاحتياج حسب حجم المدرسة ←
           </Link>
         </article>
-        )}
-      </section>
       )}
 
-      {showCard('rewards-shortcut') && (
-        <Link to={`/rewards?month=${encodeURIComponent(dashboard.month)}`} className="card dashboard-rewards-link">
-          <span>
-            <b>مكافآت الفنيين</b>
-            <span>فتح بيانات المكافآت المتاحة لدورك</span>
-          </span>
-          <span aria-hidden="true">←</span>
-        </Link>
-      )}
-
-      {(showCard('schools-support') || showCard('contracts-summary')) && (
-        <section className="dashboard-lower items-stretch">
-          {showCard('schools-support') && (
-            <article className="card dashboard-panel dashboard-schools-panel">
+      {showCard('schools-support') && (
+            <article
+              className="card dashboard-panel dashboard-schools-panel"
+              data-dashboard-section="section-schools-support"
+            >
               <div className="dashboard-panel-head">
                 <div>
                   <h2>المدارس التي تحتاج دعمًا</h2>
@@ -821,10 +843,13 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
               </div>
               <Link to="/placement/cleaners?shortage=true" className="dashboard-panel-link mt-auto pt-3">كل المدارس ←</Link>
             </article>
-          )}
+      )}
 
-          {showCard('contracts-summary') && (
-            <article className="card dashboard-panel dashboard-contract-panel">
+      {showCard('contracts-summary') && (
+            <article
+              className="card dashboard-panel dashboard-contract-panel"
+              data-dashboard-section="section-contracts-summary"
+            >
               <div className="dashboard-panel-head">
                 <div>
                   <h2>العقود والمخرجات</h2>
@@ -914,12 +939,25 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
                 </div>
               )}
             </article>
-          )}
-        </section>
+      )}
+
+      {showCard('workforce-summary') && (
+        <div className="min-w-0" data-dashboard-section="section-workforce-summary">
+          <DashboardWorkforceSummaryPanel
+            summary={dashboard.workforceSummary}
+            loading={dashboard.workforceSummaryLoading}
+            error={dashboard.workforceSummaryError}
+            hiddenWorkforceJobs={cardSettings.data?.hiddenWorkforceJobs ?? []}
+            formatNumber={formatNumber}
+          />
+        </div>
       )}
 
       {showCard('recent-activity') && (
-        <section className="card dashboard-activity">
+        <section
+          className="card dashboard-activity min-w-0"
+          data-dashboard-section="section-recent-activity"
+        >
           <div className="dashboard-panel-head">
             <div>
               <h2>آخر النشاطات</h2>
@@ -942,6 +980,62 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
             )}
         </section>
       )}
+      </DashboardSectionLayout>
+
+      <div className="grid gap-5">
+        {showCard('inventory-shortage') && <InventoryShortageCard />}
+
+        {showCard('schools-missing-supervisors') && (
+          <section
+            className="card grid gap-3 p-4"
+            aria-label={`مدارس بلا مشرف في ${serviceLabel('maintenance')} أو ${serviceLabel('cleaning')}`}
+          >
+            <div>
+              <h2 className="font-bold text-brand-900">مدارس بلا مشرف في {serviceLabel('maintenance')} / {serviceLabel('cleaning')}</h2>
+              <p className="mt-1 text-xs text-slate-500">عدد المدارس التي لا تملك إسنادًا حاليًا لكل خدمة.</p>
+            </div>
+            {dashboard.supervisorCoverageLoading ? <CardSkeleton />
+              : dashboard.supervisorCoverageError ? <CardError title="تعذر تحميل تغطية المشرفين" message={dashboard.supervisorCoverageError.message} />
+                : dashboard.supervisorCoverage && <div className="grid gap-2 sm:grid-cols-2">
+                  <Link to="/workforce/unassigned-schools?service=maintenance" className="rounded-lg border border-slate-200 p-3 hover:border-brand-500 hover:bg-slate-50">
+                    <span className="block text-sm font-semibold">بلا مشرف في {serviceLabel('maintenance')}</span>
+                    <strong className="mt-1 block text-2xl text-brand-900">{formatNumber(dashboard.supervisorCoverage.maintenanceMissing.length)}</strong>
+                    <span className="text-xs text-brand-700 underline">فتح قائمة المدارس</span>
+                  </Link>
+                  <Link to="/workforce/unassigned-schools?service=cleaning" className="rounded-lg border border-slate-200 p-3 hover:border-brand-500 hover:bg-slate-50">
+                    <span className="block text-sm font-semibold">بلا مشرف في {serviceLabel('cleaning')}</span>
+                    <strong className="mt-1 block text-2xl text-brand-900">{formatNumber(dashboard.supervisorCoverage.cleaningMissing.length)}</strong>
+                    <span className="text-xs text-brand-700 underline">فتح قائمة المدارس</span>
+                  </Link>
+                </div>}
+          </section>
+        )}
+
+        {showCard('report-follower') && (
+          <ReportFollowerDashboard
+            month={dashboard.month}
+            serviceType={serviceType}
+            supervisorId={supervisorId}
+            lateItems={dashboard.lateItems}
+            lateCount={dashboard.lateVisitCount}
+            loading={dashboard.plansLoading}
+            error={dashboard.plansError}
+            serviceLabel={serviceLabel}
+            formatDate={formatDate}
+            formatNumber={formatNumber}
+          />
+        )}
+
+        {showCard('rewards-shortcut') && (
+          <Link to={`/rewards?month=${encodeURIComponent(dashboard.month)}`} className="card dashboard-rewards-link">
+            <span>
+              <b>مكافآت الفنيين</b>
+              <span>فتح بيانات المكافآت المتاحة لدورك</span>
+            </span>
+            <span aria-hidden="true">←</span>
+          </Link>
+        )}
+      </div>
     </div>
   );
 }

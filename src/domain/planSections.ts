@@ -31,6 +31,10 @@ function sectionKeyForPlanType(planType: string): string {
   return planType === 'sewage_removal' ? 'sewage_waste' : planType;
 }
 
+export function isPlanTypeInSection(sectionKey: string, planType: string): boolean {
+  return sectionKeyForPlanType(planType) === sectionKey;
+}
+
 export function getPlanSectionDisplayName(
   key: string,
   sections: readonly PlanSection[],

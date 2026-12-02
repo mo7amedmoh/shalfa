@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPlanVisibilityGroups, canManagePlanVisibility } from './planVisibility';
+import { buildPlanVisibilityGroups, canDeletePlanSection, canManagePlanVisibility } from './planVisibility';
 import type { CustomPlanType } from './customPlans';
 import type { PlanSection } from './planSections';
 
@@ -47,5 +47,14 @@ describe('buildPlanVisibilityGroups', () => {
     expect(canManagePlanVisibility('project_manager')).toBe(true);
     expect(canManagePlanVisibility('area_engineer')).toBe(false);
     expect(canManagePlanVisibility('viewer')).toBe(false);
+  });
+
+  it('only allows administrators and project managers to delete disabled fixed sections', () => {
+    expect(canDeletePlanSection('admin', false)).toBe(true);
+    expect(canDeletePlanSection('project_manager', false)).toBe(true);
+    expect(canDeletePlanSection('admin', true)).toBe(false);
+    expect(canDeletePlanSection('project_manager', true)).toBe(false);
+    expect(canDeletePlanSection('area_engineer', false)).toBe(false);
+    expect(canDeletePlanSection('viewer', false)).toBe(false);
   });
 });

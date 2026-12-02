@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download } from 'lucide-react';
+import { Download, Trash2 } from 'lucide-react';
 import { z } from 'zod';
 import { loadXlsx } from '../../lib/xlsx';
 import { assertUniquePlanName, customPlanCreateSchema, customPlanTypeSchema, describeDatabaseError, type CustomPlanType } from '../../domain/customPlans';
-import { buildPlanVisibilityGroups, canManagePlanVisibility, type PlanVisibilityItem } from '../../domain/planVisibility';
+import { buildPlanVisibilityGroups, canDeletePlanSection, canManagePlanVisibility, type PlanVisibilityItem } from '../../domain/planVisibility';
 import { assertUniquePlanSectionName, planSectionSchema } from '../../domain/planSections';
 import type { UserProfile } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
@@ -13,6 +13,10 @@ import { CustomPlanTypeDialog } from '../plans/CustomPlanTypeDialog';
 import { exportAllPlans } from './exportAllPlans';
 
 const typeListSchema = z.array(customPlanTypeSchema);
+const sectionDeleteCountsSchema = z.object({
+  deleted_rows: z.number().int().nonnegative(),
+  deleted_plans: z.number().int().nonnegative(),
+});
 
 async function loadTypes(): Promise<CustomPlanType[]> {
   if (!supabase) return [];
@@ -32,6 +36,11 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
   const [exporting, setExporting] = useState(false);
   const [updatingVisibilityId, setUpdatingVisibilityId] = useState<string | null>(null);
   const [renamingSectionKey, setRenamingSectionKey] = useState<string | null>(null);
+  const [preparingSectionKey, setPreparingSectionKey] = useState<string | null>(null);
+  const [sectionDeleteItem, setSectionDeleteItem] = useState<PlanVisibilityItem | null>(null);
+  const [sectionDeleteName, setSectionDeleteName] = useState('');
+  const [sectionDeleteBusy, setSectionDeleteBusy] = useState(false);
+  const [sectionDeleteError, setSectionDeleteError] = useState('');
   const canManageVisibility = canManagePlanVisibility(profile.role);
   const planSections = usePlanSections();
   const types = useQuery({ queryKey: ['custom-plan-types'], queryFn: loadTypes });
@@ -48,6 +57,60 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
       setExportMessage(`تعذر تصدير الخطط: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function prepareSectionDataDeletion(item: PlanVisibilityItem) {
+    setActionError('');
+    setMessage('');
+    setPreparingSectionKey(item.targetId);
+    setExporting(true);
+    try {
+      if (!canDeletePlanSection(profile.role, item.isActive)) {
+        throw new Error('حذف بيانات القسم متاح للأدمن ومدير المشروع للأقسام المعطّلة فقط.');
+      }
+      await exportAllPlans(item.targetId);
+      setMessage(`تم تنزيل نسخة Excel الاحتياطية لقسم «${item.name}».`);
+      setSectionDeleteName('');
+      setSectionDeleteError('');
+      setSectionDeleteItem(item);
+    } catch (error) {
+      console.error('Plan section backup export failed', error);
+      setActionError(`تعذر تجهيز النسخة الاحتياطية لقسم «${item.name}»، ولم تُحذف أي بيانات: ${describeDatabaseError(error)}`);
+    } finally {
+      setPreparingSectionKey(null);
+      setExporting(false);
+    }
+  }
+
+  async function confirmSectionDataDeletion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const item = sectionDeleteItem;
+    if (!item) return;
+    if (sectionDeleteName !== item.name) {
+      setSectionDeleteError(`اكتب اسم القسم كما يظهر: ${item.name}`);
+      return;
+    }
+
+    setSectionDeleteError('');
+    setSectionDeleteBusy(true);
+    try {
+      if (!canDeletePlanSection(profile.role, item.isActive)) {
+        throw new Error('لا يمكن حذف بيانات قسم مفعّل أو دون صلاحية مناسبة.');
+      }
+      if (!supabase) throw new Error('يلزم إعداد Supabase.');
+      const { data, error } = await supabase.rpc('delete_plan_section_data', { p_key: item.targetId });
+      if (error) throw error;
+      const counts = sectionDeleteCountsSchema.parse(data);
+      setSectionDeleteItem(null);
+      setSectionDeleteName('');
+      setMessage(`تم حذف ${counts.deleted_rows} صفًا من ${counts.deleted_plans} خطة في قسم «${item.name}».`);
+      await queryClient.invalidateQueries();
+    } catch (error) {
+      console.error('Plan section data deletion failed', error);
+      setSectionDeleteError(`تعذر حذف بيانات القسم: ${describeDatabaseError(error)}`);
+    } finally {
+      setSectionDeleteBusy(false);
     }
   }
 
@@ -208,7 +271,7 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
     <section className="card grid gap-4 p-5">
       <div>
         <h3 className="font-bold">الخطط الظاهرة</h3>
-        <p className="mt-1 text-sm leading-7 text-slate-600">القسم المتوقف يختفي من خطط الزيارات ومتابعة حالة الخطط ولوحة المتابعة لكل المستخدمين. البيانات المحفوظة لا تُحذف.</p>
+        <p className="mt-1 text-sm leading-7 text-slate-600">القسم المتوقف يختفي من خطط الزيارات ومتابعة حالة الخطط ولوحة المتابعة لكل المستخدمين. تعطيل القسم لا يحذف البيانات؛ حذفها متاح للأدمن ومدير المشروع بعد تنزيل نسخة احتياطية وتأكيد اسم القسم.</p>
         {!canManageVisibility && <p className="mt-1 text-xs text-slate-500">عرض فقط؛ التعديل متاح للأدمن ومدير المشروع.</p>}
       </div>
       {planSections.error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">تعذر تحميل الأقسام الثابتة: {planSections.error.message}</p>}
@@ -219,15 +282,20 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
             <section key={group.kind} className="grid gap-2">
               <h4 className="text-sm font-bold text-brand-800">{group.label}</h4>
               {group.items.map((item) => {
-                const disabled = !canManageVisibility || updatingVisibilityId !== null || renamingSectionKey !== null;
+                const disabled = !canManageVisibility || updatingVisibilityId !== null || renamingSectionKey !== null
+                  || exporting || preparingSectionKey !== null || sectionDeleteBusy || sectionDeleteItem !== null;
                 if (item.source === 'section') {
                   return <PlanSectionItem
                     key={item.id}
                     item={item}
                     canRename={canManageVisibility}
+                    canDeleteData={canDeletePlanSection(profile.role, item.isActive)}
                     disabled={disabled}
+                    preparingData={preparingSectionKey === item.targetId}
+                    deletingData={sectionDeleteBusy && sectionDeleteItem?.targetId === item.targetId}
                     onRename={(name) => renameSection(item.targetId, name)}
                     onToggle={(active) => updateVisibility(item, active)}
+                    onDeleteData={() => void prepareSectionDataDeletion(item)}
                   />;
                 }
                 return <div key={item.id} className="flex items-center justify-between gap-4 border-b border-slate-100 py-3 last:border-0">
@@ -277,6 +345,46 @@ export function PlanManagementPage({ profile }: { profile: UserProfile }) {
       </section>
       {dialogGroup && <CustomPlanTypeDialog profile={profile} group={dialogGroup} onClose={() => setDialogGroup(null)} />}
     </>}
+    {sectionDeleteItem && <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-slate-950/40 p-4">
+      <section role="dialog" aria-modal="true" aria-labelledby="section-delete-title" className="grid w-full max-w-lg gap-4 rounded-2xl bg-white p-5 shadow-2xl">
+        <div>
+          <h3 id="section-delete-title" className="text-lg font-bold text-rose-800">حذف بيانات القسم</h3>
+          <p className="mt-2 text-sm leading-6 text-slate-600">
+            تم تنزيل نسخة Excel الاحتياطية. لتأكيد حذف الخطط وصفوفها، اكتب اسم القسم «{sectionDeleteItem.name}» كما هو.
+          </p>
+        </div>
+        <form onSubmit={(event) => void confirmSectionDataDeletion(event)} className="grid gap-3">
+          <label htmlFor="section-delete-name" className="text-sm font-semibold">اسم القسم</label>
+          <input
+            id="section-delete-name"
+            autoFocus
+            required
+            value={sectionDeleteName}
+            onChange={(event) => setSectionDeleteName(event.target.value)}
+            disabled={sectionDeleteBusy}
+            className="rounded-lg border border-slate-300 px-3 py-2"
+          />
+          {sectionDeleteError && <p role="alert" className="text-sm text-rose-700">{sectionDeleteError}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => { setSectionDeleteItem(null); setSectionDeleteName(''); setSectionDeleteError(''); }}
+              disabled={sectionDeleteBusy}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50"
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              disabled={sectionDeleteBusy || sectionDeleteName !== sectionDeleteItem.name}
+              className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            >
+              {sectionDeleteBusy ? 'جارٍ الحذف…' : 'تأكيد حذف البيانات'}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>}
   </section>;
 }
 
@@ -327,12 +435,16 @@ function PlanItem({ type, onRename, onDelete }: {
   </div>;
 }
 
-function PlanSectionItem({ item, canRename, disabled, onRename, onToggle }: {
+function PlanSectionItem({ item, canRename, canDeleteData, disabled, preparingData, deletingData, onRename, onToggle, onDeleteData }: {
   item: PlanVisibilityItem;
   canRename: boolean;
+  canDeleteData: boolean;
   disabled: boolean;
+  preparingData: boolean;
+  deletingData: boolean;
   onRename: (name: string) => Promise<void>;
   onToggle: (active: boolean) => Promise<void>;
+  onDeleteData: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(item.name);
@@ -370,10 +482,20 @@ function PlanSectionItem({ item, canRename, disabled, onRename, onToggle }: {
       <p className="text-xs text-slate-500">قسم ثابت</p>
       {error && <p role="alert" className="mt-1 text-sm text-rose-700">{error}</p>}
     </div>
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
       <span className={`text-xs font-semibold ${item.isActive ? 'text-emerald-700' : 'text-slate-500'}`}>
         {item.isActive ? 'مفعّلة' : 'معطّلة'}
       </span>
+      {canDeleteData && <button
+        type="button"
+        disabled={disabled || preparingData || deletingData}
+        onClick={onDeleteData}
+        aria-busy={preparingData || deletingData}
+        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-semibold text-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <Trash2 size={14} aria-hidden="true" />
+        {preparingData ? 'جارٍ تجهيز النسخة…' : deletingData ? 'جارٍ الحذف…' : 'حذف بيانات القسم'}
+      </button>}
       <button
         type="button"
         role="switch"

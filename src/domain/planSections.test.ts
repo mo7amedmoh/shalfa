@@ -4,6 +4,7 @@ import {
   assertUniquePlanSectionName,
   getPlanSectionDisplayName,
   isPlanSectionActive,
+  isPlanTypeInSection,
   isPlanTypeSectionActive,
   type PlanSection,
 } from './planSections';
@@ -31,6 +32,8 @@ describe('plan section activation', () => {
 
     expect(isPlanTypeSectionActive('general', 'sewage_removal', sections)).toBe(false);
     expect(isPlanTypeSectionActive('general', 'water_supply', sections)).toBe(true);
+    expect(isPlanTypeInSection('sewage_waste', 'sewage_removal')).toBe(true);
+    expect(isPlanTypeInSection('sewage_waste', 'water_supply')).toBe(false);
   });
 
   it('uses the database display name, defaults missing sections, and rejects duplicate names across both plan kinds', () => {

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { supabase } from '../../lib/supabase';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
 import { resolvePlanSupervisor } from '../../domain/schoolSupervisors';
-import { getPlanSectionDisplayName, isPlanTypeSectionActive } from '../../domain/planSections';
+import { getPlanSectionDisplayName, isPlanTypeInSection, isPlanTypeSectionActive } from '../../domain/planSections';
 import { loadPlanSections } from '../../lib/activePlanIds';
 import {
   buildPlanSummary,
@@ -144,7 +144,7 @@ async function loadLogoBase64(): Promise<string> {
   return btoa(binary);
 }
 
-export async function exportAllPlans(): Promise<ExportCounts> {
+export async function exportAllPlans(sectionKey?: string): Promise<ExportCounts> {
   if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
   const client = supabase;
   const [monthlyPlans, generalPlans, customTypes, customPlans, planSections] = await Promise.all([
@@ -183,6 +183,13 @@ export async function exportAllPlans(): Promise<ExportCounts> {
     loadPlanSections(),
   ]);
 
+  const sectionFilter = sectionKey === undefined
+    ? undefined
+    : planSections.find((section) => section.key === sectionKey);
+  if (sectionKey !== undefined && !sectionFilter) {
+    throw new Error(`القسم «${sectionKey}» غير موجود.`);
+  }
+
   const [monthlyRows, generalRows, customRows] = await Promise.all([
     fetchAllPages(async (from, to) => {
       const { data, error } = await client.from('monthly_plan_rows')
@@ -216,13 +223,27 @@ export async function exportAllPlans(): Promise<ExportCounts> {
   const customTypeById = new Map(customTypes.map((type) => [type.id, type]));
   const visibleMonthlyRows = monthlyRows.filter((row) => {
     const plan = monthlyPlanById.get(row.plan_id);
+    if (sectionFilter) {
+      return sectionFilter.kind === 'monthly'
+        && plan !== undefined
+        && isPlanTypeInSection(sectionFilter.key, plan.plan_type);
+    }
     return !plan || (plan.is_active && isPlanTypeSectionActive('monthly', plan.plan_type, planSections));
   });
   const visibleGeneralRows = generalRows.filter((row) => {
     const plan = generalPlanById.get(row.plan_id);
+    if (sectionFilter) {
+      return sectionFilter.kind === 'general'
+        && plan !== undefined
+        && isPlanTypeInSection(sectionFilter.key, plan.plan_type);
+    }
     return !plan || (plan.is_active && isPlanTypeSectionActive('general', plan.plan_type, planSections));
   });
-  const allRows = [...visibleMonthlyRows, ...visibleGeneralRows, ...customRows];
+  const allRows = [
+    ...visibleMonthlyRows,
+    ...visibleGeneralRows,
+    ...(sectionFilter ? [] : customRows),
+  ];
   const schoolIds = [...new Set(allRows.flatMap((row) => row.school_id ? [row.school_id] : []))];
   const supervisorIds = [...new Set(allRows.flatMap((row) => row.supervisor_id ? [row.supervisor_id] : []))];
   const [currentSupervisors, useSheetFallback, supervisorEmployees] = await Promise.all([
@@ -293,25 +314,27 @@ export async function exportAllPlans(): Promise<ExportCounts> {
     }));
   }
 
-  for (const row of customRows) {
-    const plan = customPlanById.get(row.plan_id);
-    const type = plan ? customTypeById.get(plan.type_id) : undefined;
-    if ((plan && !plan.is_active) || (type && !type.is_active)) continue;
-    const category = type ? matchCustomPlanCategory(type.name) : null;
-    records.push(planRecord({
-      id: row.id,
-      schoolId: row.school_id,
-      school: row.school,
-      periodKey: periodKey(type?.group_key ?? 'general', plan?.period ?? 'غير محدد'),
-      category,
-      extraType: category ? undefined : (type?.name ?? 'خطة مخصصة غير معروفة'),
-      plannedDate: row.planned_date,
-      engineerName: row.engineer_name,
-      responsibleName: resolvedSupervisorName(row, type?.name.includes('نظافة') ? 'cleaning' : type?.name.includes('صيانة') ? 'maintenance' : ''),
-      contractorName: row.contractor_name,
-      visited: row.visited ?? (row.status === 'done' || Boolean(row.execution_date)),
-      reportDone: row.report_done,
-    }));
+  if (!sectionFilter) {
+    for (const row of customRows) {
+      const plan = customPlanById.get(row.plan_id);
+      const type = plan ? customTypeById.get(plan.type_id) : undefined;
+      if ((plan && !plan.is_active) || (type && !type.is_active)) continue;
+      const category = type ? matchCustomPlanCategory(type.name) : null;
+      records.push(planRecord({
+        id: row.id,
+        schoolId: row.school_id,
+        school: row.school,
+        periodKey: periodKey(type?.group_key ?? 'general', plan?.period ?? 'غير محدد'),
+        category,
+        extraType: category ? undefined : (type?.name ?? 'خطة مخصصة غير معروفة'),
+        plannedDate: row.planned_date,
+        engineerName: row.engineer_name,
+        responsibleName: resolvedSupervisorName(row, type?.name.includes('نظافة') ? 'cleaning' : type?.name.includes('صيانة') ? 'maintenance' : ''),
+        contractorName: row.contractor_name,
+        visited: row.visited ?? (row.status === 'done' || Boolean(row.execution_date)),
+        reportDone: row.report_done,
+      }));
+    }
   }
 
   const summary = buildPlanSummary(records, {
@@ -390,6 +413,9 @@ export async function exportAllPlans(): Promise<ExportCounts> {
     to: { row: Math.max(4, summary.rows.length + 4), column: lastColumn },
   };
   const output = await workbook.xlsx.writeBuffer();
-  downloadWorkbook(output, `ملخص-الخطط-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  const filePrefix = sectionFilter
+    ? `نسخة-احتياطية-${sectionFilter.key}`
+    : 'ملخص-الخطط';
+  downloadWorkbook(output, `${filePrefix}-${new Date().toISOString().slice(0, 10)}.xlsx`);
   return { summaryRows: summary.rows.length, records: records.length };
 }

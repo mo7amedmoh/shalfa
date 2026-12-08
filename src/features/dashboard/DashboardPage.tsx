@@ -25,6 +25,18 @@ import { usePlanSections } from '../../lib/usePlanSections';
 import { InventoryShortageCard } from '../inventory/InventoryShortageCard';
 import { DashboardWorkforceSummaryPanel } from './DashboardWorkforceSummary';
 import { useDashboardData } from './useDashboardData';
+import { UnmappedTicketLayersAlert } from '../tickets/UnmappedTicketLayersAlert';
+import { loadUnmappedTicketLayers } from '../tickets/unmappedTicketLayers';
+import { loadOpenTicketAlert } from '../tickets/openTicketAlert';
+import { analyzeTicketsByPeriod, calculateClosedTicketResolutionAverageHours, type TicketPeriodRecord } from '../../domain/ticketPeriodAnalysis';
+import { calculateOpenTicketSla } from '../../domain/ticketSla';
+import { resolveTicketLayerCategory } from '../../domain/ticketLayerClassification';
+import { isOpenTicketStatus, ticketStatusGroup } from '../../domain/ticketImport';
+import { ticketCategoryRowSchema } from '../../domain/ticketDatabaseSchema';
+import { loadCurrentSchoolSupervisors } from '../../lib/schoolSupervisors';
+import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
+import { fetchAllPages } from '../../lib/supabase';
+import { normalizeTicketText } from '../../domain/ticketAnalysis';
 
 const serviceOrder: readonly PlanType[] = ['maintenance', 'cleaning', 'security_safety', 'elevators'];
 const reportKpiCardIds = [
@@ -33,13 +45,6 @@ const reportKpiCardIds = [
   'ticket-kpi-critical-open',
   'ticket-kpi-resolution-hours',
 ] as const satisfies readonly DashboardCardId[];
-const reportKpiSnapshotSchema = z.object({
-  sla_warning: z.number().int().nonnegative(),
-  sla_breached: z.number().int().nonnegative(),
-  critical_open: z.number().int().nonnegative(),
-  avg_resolution_hours: z.number().nonnegative(),
-});
-type ReportKpiSnapshot = z.infer<typeof reportKpiSnapshotSchema>;
 const visitCountForms: ArabicCountForms = { one: 'زيارة', two: 'زيارتين', few: 'زيارات', many: 'زيارة' };
 const schoolCountForms: ArabicCountForms = { one: 'مدرسة', two: 'مدرستين', few: 'مدارس', many: 'مدرسة' };
 const workingDayCountForms: ArabicCountForms = { one: 'يوم عمل', two: 'يومي عمل', few: 'أيام عمل', many: 'يوم عمل' };
@@ -107,15 +112,171 @@ function formatSyncDateTime(value: string): string {
   return `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)} ${value.slice(11, 16)}`;
 }
 
-async function loadLatestReportKpiSnapshot(): Promise<ReportKpiSnapshot | null> {
+type StoredTicketKpis = {
+  month: string;
+  sla_warning: number;
+  sla_breached: number;
+  critical_open: number;
+  avg_resolution_hours: number | null;
+};
+
+const ticketKpiPrioritySchema = z.object({
+  id: z.string(),
+  key: z.string(),
+  receive_hours: z.number(),
+  resolve_hours: z.number(),
+  warning_pct: z.number(),
+});
+const ticketKpiLayerSchema = z.object({
+  kind: z.enum(['layer2', 'layer3']),
+  raw_key: z.string(),
+  category_id: z.string().nullable(),
+  override_category_id: z.string().nullable(),
+  responsibility_override: z.enum(['maintenance', 'cleaning', 'contractor_elevators', 'contractor_safety']).nullable(),
+});
+const ticketKpiRowSchema = z.object({
+  case_id: z.string(),
+  priority_key: z.string(),
+  priority_id: z.string().nullable(),
+  status_raw: z.string(),
+  slm_raw: z.string(),
+  created_at: z.string(),
+  resolved_at: z.string().nullable(),
+  layer2_raw: z.string().nullable(),
+  layer2_key: z.string().nullable(),
+  layer3_raw: z.string().nullable(),
+  layer3_key: z.string().nullable(),
+  school_id: z.string().nullable(),
+  manual_resolved: z.boolean(),
+});
+
+function riyadhMonth(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  return new Date(date.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 7);
+}
+
+function riyadhMonthRange(month: string): { fromDate: string; toDate: string } {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+  return { fromDate: `${month}-01`, toDate: lastDay };
+}
+
+function riyadhBoundary(date: string, endExclusive = false): string {
+  const base = endExclusive
+    ? new Date(`${date}T00:00:00+03:00`)
+    : new Date(`${date}T00:00:00+03:00`);
+  return base.toISOString();
+}
+
+async function loadStoredTicketKpis(): Promise<StoredTicketKpis> {
   if (!supabase) throw new Error('إعداد الاتصال بقاعدة البيانات غير مكتمل.');
-  const { data, error } = await supabase.from('report_kpi_snapshots')
-    .select('sla_warning,sla_breached,critical_open,avg_resolution_hours')
-    .order('uploaded_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) throw error;
-  return data ? reportKpiSnapshotSchema.parse(data) : null;
+  const client = supabase;
+  const [prioritiesRows, categoriesRows, mappingsRows, supervisors, latestRow] = await Promise.all([
+    fetchAllPages<unknown>((from, to) => client.from('ticket_priorities')
+      .select('id,key,receive_hours,resolve_hours,warning_pct').order('sort_order').range(from, to)),
+    fetchAllPages<unknown>((from, to) => client.from('ticket_categories')
+      .select(APP_SCHEMA_SELECT.ticketCategories).order('sort_order').range(from, to)),
+    fetchAllPages<unknown>((from, to) => client.from('ticket_layer_map')
+      .select('kind,raw_key,category_id,override_category_id,responsibility_override').range(from, to)),
+    loadCurrentSchoolSupervisors(),
+    client.from('tickets').select('created_at').order('created_at', { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  if (latestRow.error) throw latestRow.error;
+
+  const priorities = z.array(ticketKpiPrioritySchema).parse(prioritiesRows);
+  const categories = z.array(ticketCategoryRowSchema).parse(categoriesRows);
+  const mappings = z.array(ticketKpiLayerSchema).parse(mappingsRows);
+  const currentMonth = riyadhMonth(new Date());
+  let selectedMonth = currentMonth;
+
+  if (!latestRow.data?.created_at) {
+    const noTicketsRow = await client.from('tickets').select('created_at').limit(1).maybeSingle();
+    if (noTicketsRow.error) throw noTicketsRow.error;
+    if (!noTicketsRow.data?.created_at) {
+      return {
+        month: currentMonth,
+        sla_warning: 0,
+        sla_breached: 0,
+        critical_open: 0,
+        avg_resolution_hours: null,
+      };
+    }
+  }
+
+  const currentRange = riyadhMonthRange(currentMonth);
+  const currentStart = riyadhBoundary(currentRange.fromDate);
+  const currentNext = new Date(`${currentRange.toDate}T00:00:00+03:00`);
+  currentNext.setUTCDate(currentNext.getUTCDate() + 1);
+  const currentRows = await client.from('tickets')
+    .select('case_id')
+    .gte('created_at', currentStart)
+    .lt('created_at', currentNext.toISOString())
+    .limit(1);
+  if (currentRows.error) throw currentRows.error;
+  if (!currentRows.data?.length) {
+    const latestDate = latestRow.data?.created_at;
+    if (latestDate) selectedMonth = riyadhMonth(latestDate);
+  }
+
+  const range = riyadhMonthRange(selectedMonth);
+  const from = riyadhBoundary(range.fromDate);
+  const nextMonth = new Date(`${range.toDate}T00:00:00+03:00`);
+  nextMonth.setUTCDate(nextMonth.getUTCDate() + 1);
+  const to = nextMonth.toISOString();
+  const ticketRows = await fetchAllPages<unknown>((fromIndex, toIndex) => client.from('tickets')
+    .select(APP_SCHEMA_SELECT.ticketDatabasePreview)
+    .gte('created_at', from)
+    .lt('created_at', to)
+    .order('created_at')
+    .order('case_id')
+    .range(fromIndex, toIndex));
+  const rows = z.array(ticketKpiRowSchema).parse(ticketRows);
+  const periodTickets: TicketPeriodRecord[] = rows
+    .filter((ticket) => !ticket.manual_resolved && ticketStatusGroup(ticket.status_raw) !== 'cancelled')
+    .map((ticket) => {
+      const classification = resolveTicketLayerCategory(ticket, mappings, categories);
+      return {
+        id: ticket.case_id,
+        status_raw: ticket.status_raw,
+        priority_id: ticket.priority_id,
+        priority_key: ticket.priority_key,
+        category_key: classification.categoryKey,
+        responsibility_override: classification.responsibilityOverride,
+        school_id: ticket.school_id,
+        created_at: ticket.created_at,
+        resolved_at: ticket.resolved_at,
+        slm_raw: ticket.slm_raw,
+        manual_resolved: ticket.manual_resolved,
+      };
+    });
+  const period = analyzeTicketsByPeriod(
+    periodTickets,
+    range,
+    priorities,
+    categories,
+    supervisors,
+  );
+  const openSla = calculateOpenTicketSla(
+    periodTickets.filter((ticket) => isOpenTicketStatus(ticket.status_raw, ticket.manual_resolved)),
+    priorities,
+    categories,
+    supervisors,
+  );
+  const slaWarning = openSla.filter(({ slaStatus }) => slaStatus === 'تحذير').length;
+  const criticalOpen = openSla.filter(({ ticketId, slaStatus }) => {
+    const ticket = periodTickets.find(({ id }) => id === ticketId);
+    const priority = ticket?.priority_id
+      ? priorities.find(({ id }) => id === ticket.priority_id)
+      : priorities.find(({ key }) => normalizeTicketText(key) === normalizeTicketText(ticket?.priority_key ?? ''));
+    return slaStatus && normalizeTicketText(priority?.key ?? '') === normalizeTicketText('حرج');
+  }).length;
+  return {
+    month: selectedMonth,
+    sla_warning: slaWarning,
+    sla_breached: period.breached,
+    critical_open: criticalOpen,
+    avg_resolution_hours: calculateClosedTicketResolutionAverageHours(periodTickets),
+  };
 }
 
 function DashboardSectionLayout({
@@ -160,6 +321,8 @@ function DashboardSectionLayout({
 export function DashboardPage({ profile = null }: { profile?: UserProfile | null }) {
   const { formatDate, formatDateTime, formatNumber } = useDisplayFormat();
   const canViewAudit = usePermission('audit.view');
+  const canManageTicketSettings = usePermission('tickets.settings');
+  const canViewTickets = usePermission('tickets.view');
   const permissions = usePermissions(permissionKeys);
   const [searchParams, setSearchParams] = useSearchParams();
   const [filtersOpen, setFiltersOpen] = useState(() => window.matchMedia('(min-width: 640px)').matches);
@@ -176,6 +339,18 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
   const cardSettings = useQuery({
     queryKey: ['dashboard-card-settings'],
     queryFn: loadDashboardCardSettings,
+  });
+  const unmappedTicketLayers = useQuery({
+    queryKey: ['unmapped-ticket-layers'],
+    queryFn: loadUnmappedTicketLayers,
+    enabled: canManageTicketSettings,
+    staleTime: 60_000,
+  });
+  const openTicketAlert = useQuery({
+    queryKey: ['open-tickets-alert'],
+    queryFn: loadOpenTicketAlert,
+    enabled: canViewTickets,
+    refetchInterval: 60_000,
   });
   const workforceSummaryVisible = !cardSettings.isLoading && isDashboardCardVisible(
     'workforce-summary',
@@ -199,11 +374,12 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
   const showDeliverablesDue = showCard('action-deliverables-due');
   const showKpiPending = showCard('action-kpi-pending');
   const showReportKpiCards = reportKpiCardIds.some(showCard);
-  const reportKpiSnapshot = useQuery({
-    queryKey: ['latest-report-kpi-snapshot'],
-    queryFn: loadLatestReportKpiSnapshot,
+  const storedTicketKpis = useQuery({
+    queryKey: ['stored-ticket-kpis'],
+    queryFn: loadStoredTicketKpis,
     enabled: showReportKpiCards,
     staleTime: 60_000,
+    refetchInterval: 60_000,
   });
   const showAnyAction = showLateVisits || showVisitsWithoutReport || showCleanerShortage
     || showDeliverablesDue || showKpiPending;
@@ -350,6 +526,14 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
           تعذر تحميل تخصيص لوحة التحكم؛ تُعرض البطاقات الافتراضية مؤقتاً. {cardSettings.error.message}
         </p>
       )}
+      {canManageTicketSettings && unmappedTicketLayers.error && (
+        <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">
+          تعذر فحص نصوص طبقات البلاغات: {unmappedTicketLayers.error.message}
+        </p>
+      )}
+      {canManageTicketSettings && unmappedTicketLayers.data && (
+        <UnmappedTicketLayersAlert layers={unmappedTicketLayers.data} />
+      )}
 
       <section className="dashboard-filterbar card">
         <div className="dashboard-filter-disclosure">
@@ -411,6 +595,57 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
           )}
         </div>
       </section>
+
+      {canViewTickets && (
+        <section
+          className="card min-w-0 p-4"
+          aria-label="بلاغات تقترب من الاختراق"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-brand-900">بلاغات تقترب من الاختراق</h2>
+              <p className="mt-1 text-sm text-slate-500">تحذير أو مخترق، بحسب إعدادات مهلة الأولوية</p>
+            </div>
+            <span className="inline-flex min-w-12 items-center justify-center rounded-full bg-rose-600 px-3 py-2 text-xl font-bold text-white">
+              {openTicketAlert.data ? formatNumber(openTicketAlert.data.count) : '—'}
+            </span>
+          </div>
+          {openTicketAlert.isLoading ? (
+            <p className="mt-3 text-sm text-slate-500">جارٍ تحميل تنبيه البلاغات…</p>
+          ) : openTicketAlert.error ? (
+            <p role="alert" className="mt-3 text-sm text-rose-700">تعذر تحميل تنبيه البلاغات.</p>
+          ) : openTicketAlert.data?.items.length ? (
+            <div className="mt-3 overflow-hidden rounded-lg border border-slate-200">
+              {openTicketAlert.data.items.map((item) => {
+                const sign = item.remainingTime.isNegative ? '−' : '';
+                return (
+                  <div key={item.id || item.caseId} className="grid gap-1 border-b border-slate-100 px-3 py-2 text-sm last:border-b-0 sm:grid-cols-[120px_1fr_1fr_140px] sm:items-center">
+                    <bdi dir="ltr" className="font-bold text-brand-900">{item.caseId}</bdi>
+                    <span className="truncate">{item.schoolName}</span>
+                    <span className="truncate text-slate-600">{item.assignee || 'بدون مسؤول'}</span>
+                    <span className={`font-bold ${item.slaStatus === 'مخترق' ? 'text-rose-700' : 'text-amber-800'}`}>
+                      {sign}{formatNumber(item.remainingTime.hours)} س {formatNumber(item.remainingTime.minutes)} د
+                    </span>
+                    {item.priorityCheck && (
+                      <span className="text-xs font-bold text-amber-900 sm:col-span-4">
+                        {item.priorityCheck.message}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-emerald-700">لا توجد بلاغات في التحذير أو الاختراق حاليًا.</p>
+          )}
+          <Link
+            to="/tickets/open?sla=at-risk"
+            className="mt-3 inline-flex rounded-lg bg-[#21366a] px-4 py-2 text-sm font-bold text-white"
+          >
+            عرض البلاغات المفتوحة
+          </Link>
+        </section>
+      )}
 
       <DashboardSectionLayout order={cardOrder}>
       {showCard('plan-summary') && (
@@ -696,15 +931,21 @@ export function DashboardPage({ profile = null }: { profile?: UserProfile | null
           aria-label="مؤشرات تحليل البلاغات"
         >
           <h2 className="text-lg font-bold text-brand-900">ملخص أداء البلاغات</h2>
-          {reportKpiSnapshot.isLoading ? <CardSkeleton />
-            : reportKpiSnapshot.error ? <CardError title="تعذر تحميل مؤشرات تحليل البلاغات" message={reportKpiSnapshot.error.message} />
-              : reportKpiSnapshot.data ? (
+          {storedTicketKpis.isLoading ? <CardSkeleton />
+            : storedTicketKpis.error ? <CardError title="تعذر تحميل مؤشرات تحليل البلاغات" message={storedTicketKpis.error.message} />
+              : storedTicketKpis.data ? (
                 <>
                   <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                    {showCard('ticket-kpi-sla-warning') && <ReportSummaryCard label="تحذير SLA" value={formatNumber(reportKpiSnapshot.data.sla_warning)} tone="amber" />}
-                    {showCard('ticket-kpi-sla-breached') && <ReportSummaryCard label="تجاوزت المهلة" value={formatNumber(reportKpiSnapshot.data.sla_breached)} tone="red" />}
-                    {showCard('ticket-kpi-critical-open') && <ReportSummaryCard label="بلاغات حرجة مفتوحة" value={formatNumber(reportKpiSnapshot.data.critical_open)} tone="red" />}
-                    {showCard('ticket-kpi-resolution-hours') && <ReportSummaryCard label="متوسط زمن الحل (ساعة)" value={formatNumber(reportKpiSnapshot.data.avg_resolution_hours.toFixed(1))} tone="amber" />}
+                    {showCard('ticket-kpi-sla-warning') && <ReportSummaryCard label="تحذير SLA" value={formatNumber(storedTicketKpis.data.sla_warning)} tone="amber" />}
+                    {showCard('ticket-kpi-sla-breached') && <ReportSummaryCard label="تجاوزت المهلة" value={formatNumber(storedTicketKpis.data.sla_breached)} tone="red" />}
+                    {showCard('ticket-kpi-critical-open') && <ReportSummaryCard label="بلاغات حرجة مفتوحة" value={formatNumber(storedTicketKpis.data.critical_open)} tone="red" />}
+                    {showCard('ticket-kpi-resolution-hours') && <ReportSummaryCard
+                      label={`متوسط زمن الحل (ساعة)${storedTicketKpis.data.month !== riyadhMonth(new Date()) ? ` · ${storedTicketKpis.data.month}` : ''}`}
+                      value={storedTicketKpis.data.avg_resolution_hours === null
+                        ? 'غير متاح'
+                        : formatNumber(storedTicketKpis.data.avg_resolution_hours.toFixed(1))}
+                      tone="amber"
+                    />}
                   </div>
                 </>
               ) : <p className="text-sm text-slate-500">لم يتم رفع تحليل بعد</p>}

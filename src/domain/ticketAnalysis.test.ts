@@ -4,6 +4,7 @@ import {
   attachSchoolSupervisors,
   buildTicketSlaTrend,
   countTicketDataWarnings,
+  createTicketSchoolSearchMatcher,
   deduplicateTicketRecords,
   filterTicketRecordsByCreatedMonth,
   filterTicketRecordsThroughMonth,
@@ -25,6 +26,24 @@ const headers = {
   resolvedAt: 'تاريخ الحل',
   reopened: 'معاد فتحها',
 };
+
+describe('ticket school search', () => {
+  const schools = [
+    { id: 'school-1', name: 'مَدْرَسَة إيمان', ministry_no: 'M39195176' },
+    { id: 'school-2', name: 'مدرسة مسؤول', ministry_no: '1002' },
+  ];
+
+  it('matches partial names and ministry numbers regardless of hamzas and diacritics', () => {
+    const nameMatcher = createTicketSchoolSearchMatcher(schools, 'مدرسة ايمان');
+    expect(nameMatcher?.({ school_id: 'school-1', school_no_raw: null })).toBe(true);
+
+    const numberMatcher = createTicketSchoolSearchMatcher(schools, '١٩٥١');
+    expect(numberMatcher?.({ school_id: null, school_no_raw: '39195176' })).toBe(true);
+
+    const hamzaMatcher = createTicketSchoolSearchMatcher(schools, 'مسئول');
+    expect(hamzaMatcher?.({ school_id: 'school-2', school_no_raw: null })).toBe(true);
+  });
+});
 
 describe('parseTicketRows', () => {
   it('renames the requested category level 3 values within their category level 2', () => {
@@ -61,6 +80,8 @@ describe('parseTicketRows', () => {
     })));
 
     expect(parsed.tickets.map(({ category }) => category)).toEqual(categoryMappings.map(([, , renamed]) => renamed));
+    expect(parsed.tickets.map(({ categoryGroupRaw, categoryRaw }) => [categoryGroupRaw, categoryRaw]))
+      .toEqual(categoryMappings.map(([group, category]) => [group, category]));
   });
 
   it('renames known categories when the upload omits category level 2', () => {
@@ -300,5 +321,85 @@ describe('analyzeTickets', () => {
     expect(analysis.schoolsByTotal[0]).toMatchObject({ schoolNumber: 'S-100', total: 2, resolved: 1, open: 1 });
     expect(analysis.repeats.top[0]).toMatchObject({ schoolName: 'ابتدائية النور', category: 'أعمال سباكة', count: 2, open: 1 });
     expect(analysis.supervisors[0]).toMatchObject({ name: 'مشرف 1', total: 2, resolved: 1, open: 1, withinSla: 1 });
+  });
+
+  it('groups category and breach summaries and puts contractor and unassigned supervisors last', () => {
+    const { tickets } = parseTicketRows([
+      { [headers.id]: 'A', [headers.priority]: 'متوسط', [headers.status]: 'قيد التنفيذ', [headers.slaStatus]: 'ضمن المهلة', [headers.category]: 'فئة أ', [headers.schoolNumber]: 'S-1', [headers.schoolName]: 'مدرسة ألف', [headers.supervisor]: 'مشرف أ', [headers.createdAt]: '10/11/2026' },
+      { [headers.id]: 'B', [headers.priority]: 'متوسط', [headers.status]: 'قيد التنفيذ', [headers.slaStatus]: 'تجاوز المهلة', [headers.category]: 'فئة أ', [headers.schoolNumber]: 'S-1', [headers.schoolName]: 'مدرسة ألف', [headers.supervisor]: 'مشرف أ', [headers.createdAt]: '10/11/2026' },
+      { [headers.id]: 'C', [headers.priority]: 'متوسط', [headers.status]: 'قيد التنفيذ', [headers.slaStatus]: 'تجاوز المهلة', [headers.category]: 'فئة ب', [headers.schoolNumber]: 'S-2', [headers.schoolName]: 'مدرسة باء', [headers.supervisor]: 'مقاول الأمن والسلامة', [headers.createdAt]: '10/11/2026' },
+      { [headers.id]: 'D', [headers.priority]: 'متوسط', [headers.status]: 'قيد التنفيذ', [headers.slaStatus]: 'ضمن المهلة', [headers.category]: 'فئة ج', [headers.schoolNumber]: 'S-4', [headers.schoolName]: 'مدرسة دال', [headers.supervisor]: 'مقاول المصاعد', [headers.createdAt]: '10/11/2026' },
+      { [headers.id]: 'E', [headers.priority]: 'متوسط', [headers.status]: 'قيد التنفيذ', [headers.slaStatus]: 'غير محدد', [headers.category]: 'فئة ج', [headers.schoolNumber]: 'S-3', [headers.schoolName]: 'مدرسة جيم', [headers.createdAt]: '10/11/2026' },
+    ]);
+    const ticketsWithNeighbourhoods = tickets.map((ticket, index) => ({
+      ...ticket,
+      neighbourhood: index < 2 ? 'حي ألف' : index === 2 ? 'حي باء' : '',
+    }));
+
+    const analysis = analyzeTickets(ticketsWithNeighbourhoods, true);
+
+    expect(analysis.categories.find(({ label }) => label === 'فئة أ')).toMatchObject({
+      count: 2,
+      withinSla: 1,
+      breachedSla: 1,
+      compliancePercent: 50,
+    });
+    expect(analysis.schoolsByBreach.find(({ schoolNumber }) => schoolNumber === 'S-1')).toMatchObject({
+      label: 'مدرسة ألف',
+      breachedSla: 1,
+      total: 2,
+    });
+    expect(analysis.neighbourhoodsByBreach.find(({ label }) => label === 'حي ألف')).toMatchObject({
+      breachedSla: 1,
+      total: 2,
+    });
+    expect(analysis.supervisors.map(({ kind }) => kind)).toEqual([
+      'supervisor',
+      'contractor',
+      'contractor',
+      'unassigned',
+    ]);
+    expect(analysis.supervisors.filter(({ kind }) => kind === 'contractor').map(({ name }) => name))
+      .toEqual(['مقاول الأمن والسلامة', 'مقاول المصاعد']);
+    expect(analysis.supervisors[0]).toMatchObject({
+      schoolCount: 1,
+      ticketsPerSchool: 2,
+      compliancePercent: 50,
+    });
+  });
+
+  it('excludes manually resolved tickets from SLA totals while keeping them in report totals', () => {
+    const { tickets } = parseTicketRows([
+      {
+        [headers.id]: 'WITHIN',
+        [headers.priority]: 'متوسط',
+        [headers.status]: 'قيد التنفيذ',
+        [headers.slaStatus]: 'ضمن المهلة',
+        [headers.category]: 'أعمال',
+        [headers.schoolName]: 'مدرسة',
+        [headers.createdAt]: '10/11/2026',
+      },
+      {
+        [headers.id]: 'MANUAL',
+        [headers.priority]: 'متوسط',
+        [headers.status]: 'قيد التنفيذ',
+        [headers.slaStatus]: 'تم اختراقه',
+        [headers.category]: 'أعمال',
+        [headers.schoolName]: 'مدرسة',
+        [headers.createdAt]: '11/11/2026',
+      },
+    ]);
+
+    const analysis = analyzeTickets(tickets, false, new Set(['MANUAL']));
+
+    expect(analysis).toMatchObject({ total: 2, resolved: 1, open: 1 });
+    expect(analysis.sla).toMatchObject({
+      within: 1,
+      breached: 0,
+      manuallyExcluded: 1,
+      assessed: 1,
+      compliancePercent: 100,
+      breachPercent: 0,
+    });
   });
 });

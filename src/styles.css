@@ -3,9 +3,10 @@
 @tailwind utilities;
 
 :root {
+  --app-background: #f6f7fb;
   font-family: 'Cairo', 'Tajawal', sans-serif;
   color: #17213a;
-  background: #f6f7fb;
+  background: var(--app-background);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -1809,6 +1810,586 @@ a {
   }
 }
 
+.ticket-period-pdf-export {
+  display: none;
+  direction: rtl;
+  font-family: 'Cairo', sans-serif;
+  color: #21366a;
+}
+.ticket-period-pdf-export.report-export-mode {
+  display: block;
+  width: 816px;
+  padding: 16px;
+  background: #f4f6fb;
+}
+.ticket-period-pdf-export.report-export-mode .ticket-period-pdf-section:not(.ticket-period-pdf-header) {
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid #e3e8f2;
+  border-radius: 16px;
+  background: #fff;
+}
+.ticket-period-pdf-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 1056px;
+  min-height: 1494px;
+  padding: 38px 42px 28px;
+  background: #fff;
+  direction: rtl;
+  color: #21366a;
+  font-family: 'Cairo', sans-serif;
+}
+.ticket-period-pdf-page .ticket-period-pdf-section {
+  width: 100%;
+}
+.ticket-period-pdf-flow-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 1056px;
+  min-height: 0;
+  padding: 0;
+  background: #fff;
+}
+.ticket-period-pdf-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid #dbe3f1;
+  color: #64748b;
+  font-size: 11px;
+  text-align: center;
+}
+.ticket-period-pdf-footer p {
+  margin: 0;
+  color: #21366a;
+}
+.ticket-period-pdf-section {
+  margin-bottom: 18px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  color: #21366a;
+}
+.ticket-period-pdf-card {
+  box-sizing: border-box;
+  padding: 16px 18px;
+  border: 1px solid #e3e8f2;
+  border-radius: 14px;
+  background: #fff;
+}
+.ticket-period-pdf-card > h2 {
+  margin: 0 0 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.ticket-period-pdf-section tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.ticket-period-pdf-section thead {
+  display: table-header-group;
+}
+.ticket-period-pdf-section h1,
+.ticket-period-pdf-section h2 {
+  color: #21366a;
+  font-family: 'Cairo', sans-serif;
+}
+.ticket-period-pdf-section h2 {
+  position: static;
+  margin: 0 0 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+  font-weight: 800;
+}
+.ticket-period-pdf-summary-card {
+  background: #fff;
+}
+.ticket-period-pdf-description {
+  margin: 0 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+.report-summary-grid.ticket-period-pdf-category-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.ticket-period-pdf-export .ticket-period-pdf-category-grid .report-summary-card {
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 12px;
+  border: 1px solid #e1e5ee;
+  border-top-width: 1px;
+  border-radius: 12px;
+  background: #fbfcfe;
+}
+.ticket-period-pdf-category-grid .report-summary-card > span {
+  display: -webkit-box;
+  min-height: 32px;
+  overflow: hidden;
+  color: #1b2540;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.ticket-period-pdf-export .ticket-period-pdf-category-grid .ticket-period-pdf-category-count {
+  margin: 6px 0;
+  color: #21366a;
+  font-size: 21px;
+  line-height: 1.1;
+}
+.ticket-period-pdf-category-count small {
+  margin-inline-start: 4px;
+  color: #5d6680;
+  font-size: 10.5px;
+  font-weight: 400;
+}
+.ticket-period-pdf-category-metrics {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: #5d6680;
+  font-size: 10.5px;
+}
+.ticket-period-pdf-category-grid .ticket-period-pdf-category-score {
+  min-width: 0;
+  min-height: 0;
+  padding: 2px 8px;
+  font-size: 10.5px;
+}
+.ticket-period-pdf-category-grid .ticket-period-pdf-category-card-bar {
+  height: 8px;
+}
+.ticket-period-pdf-school-number {
+  display: block;
+  margin-top: 3px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 400;
+}
+.ticket-period-pdf-breach-card {
+  min-width: 0;
+}
+.ticket-period-pdf-breach-list {
+  display: grid;
+  gap: 7px;
+}
+.ticket-period-pdf-breach-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(48px, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid #edf0f5;
+}
+.ticket-period-pdf-breach-row:last-child {
+  border-bottom: 0;
+}
+.ticket-period-pdf-breach-label {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.ticket-period-pdf-breach-label strong {
+  color: #39445f;
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ticket-period-pdf-breach-label small {
+  color: #818ba0;
+  font-size: 9px;
+}
+.ticket-period-pdf-breach-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #fee2e2;
+  direction: rtl;
+}
+.ticket-period-pdf-breach-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #fca5a5 0%, #dc2626 100%);
+}
+.ticket-period-pdf-breach-count {
+  color: #a3281d;
+  font-size: 10px;
+  font-weight: 700;
+}
+.ticket-period-pdf-breach-key {
+  margin: -6px 0 8px;
+  color: #68728a;
+  font-size: 11px;
+  font-weight: 600;
+}
+.ticket-period-pdf-supervisor-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: stretch;
+}
+.ticket-period-pdf-supervisor-group {
+  min-width: 0;
+  padding: 14px 16px;
+}
+.ticket-period-pdf-supervisor-columns,
+.ticket-period-pdf-supervisor-group .ticket-category-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) minmax(70px, 1.3fr) 84px 76px;
+  gap: 7px;
+  align-items: center;
+}
+.ticket-period-pdf-supervisor-columns {
+  padding-bottom: 6px;
+  color: #5d6680;
+  font-size: 9.5px;
+}
+.ticket-period-pdf-supervisor-columns > :nth-child(n + 3) {
+  text-align: center;
+  white-space: nowrap;
+}
+.ticket-period-pdf-supervisor-group .ticket-category-row {
+  min-height: 27px;
+  padding: 6px 0;
+  font-size: 10px;
+}
+.ticket-period-pdf-supervisor-group .ticket-category-row > strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 1.3;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+.ticket-period-pdf-supervisor-group .ticket-category-bar { height: 8px; }
+.ticket-period-pdf-supervisor-group .ticket-category-total {
+  color: #1b2540;
+  font-size: 10px;
+  text-align: center;
+}
+.ticket-period-pdf-supervisor-rate {
+  color: #21366a;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+.ticket-period-pdf-supervisor-empty {
+  margin: 8px 0 2px;
+  color: #68728a;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ticket-period-pdf-methodology p {
+  margin: 0 0 5px;
+  color: #64748b;
+  font-size: 18px;
+  line-height: 1.6;
+}
+.ticket-period-pdf-methodology p:last-child {
+  margin-bottom: 0;
+}
+.ticket-period-pdf-trend-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 0;
+  overflow: visible;
+}
+.ticket-period-pdf-trend-endpoints {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid #edf0f6;
+  color: #5d6680;
+  font-size: 10px;
+}
+.ticket-period-pdf-trend-endpoints b {
+  color: #21366a;
+  text-align: end;
+}
+.ticket-period-pdf-compliance-summary {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  min-height: 170px;
+}
+.ticket-period-pdf-compliance-donut {
+  display: grid;
+  place-items: center;
+}
+.ticket-period-pdf-export .ticket-period-pdf-compliance-donut .report-donut-svg {
+  display: block;
+  width: 120px;
+  height: 120px;
+  flex: 0 0 120px;
+}
+.ticket-period-pdf-compliance-key {
+  display: grid;
+  gap: 8px;
+  color: #263554;
+  font-size: 13px;
+}
+.ticket-period-pdf-compliance-key > div:not(.ticket-period-pdf-cumulative) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ticket-period-pdf-compliance-key > div > i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.ticket-period-pdf-compliance-key > div > i.green { background: #1a8a5c; }
+.ticket-period-pdf-compliance-key > div > i.red { background: #c0392b; }
+.ticket-period-pdf-compliance-key > div > b {
+  margin-inline-start: auto;
+  color: #21366a;
+  font-size: 13px;
+}
+.ticket-period-pdf-cumulative {
+  display: grid;
+  gap: 2px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid #edf0f6;
+}
+.ticket-period-pdf-cumulative > span {
+  color: #5d6680;
+  font-size: 11.5px;
+}
+.ticket-period-pdf-cumulative > small {
+  color: #7a849a;
+  font-size: 11.5px;
+}
+.ticket-period-pdf-cumulative > b {
+  color: #21366a;
+  font-size: 18px;
+}
+.ticket-period-pdf-cumulative > p {
+  margin: 2px 0 0;
+  color: #a3281d;
+  font-size: 9px;
+}
+.ticket-period-pdf-trend-tag,
+.ticket-period-pdf-top-five-tag {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #e9eef9;
+  color: #21366a;
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.ticket-period-pdf-top-five-tag { font-size: 10.5px; }
+.ticket-period-pdf-breach-card {
+  min-width: 0;
+}
+.ticket-period-pdf-breach-label small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticket-period-pdf-progress {
+  display: inline-block;
+  width: 88px;
+  height: 8px;
+  margin-inline-end: 8px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: #e2e8f0;
+  vertical-align: middle;
+}
+.ticket-period-pdf-progress span {
+  display: block;
+  height: 100%;
+  background: #21366a;
+}
+.ticket-period-pdf-heatmap-wrap {
+  width: 100%;
+  overflow: visible;
+}
+.ticket-period-pdf-section .ticket-period-pdf-heatmap,
+.ticket-period-pdf-timing-card .ticket-period-pdf-heatmap {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 10px;
+}
+.ticket-period-pdf-heatmap th,
+.ticket-period-pdf-heatmap td {
+  padding: 3px 1px;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 600;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.ticket-period-pdf-heatmap th:first-child {
+  width: 58px;
+}
+.ticket-period-pdf-heatmap .ticket-period-pdf-day-heading,
+.ticket-period-pdf-heatmap .ticket-period-pdf-hour-heading {
+  background: #21366a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+.ticket-period-pdf-heatmap .ticket-period-pdf-friday-heading {
+  background: #fff7ed;
+  color: #9a3412;
+  box-shadow: inset 1px 0 #fed7aa, inset -1px 0 #fed7aa;
+}
+.ticket-period-pdf-heatmap .ticket-period-pdf-friday {
+  box-shadow: inset 1px 0 rgba(154, 52, 18, 0.18), inset -1px 0 rgba(154, 52, 18, 0.18);
+}
+.ticket-period-pdf-heatmap-key {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 7px;
+  color: #64748b;
+  font-size: 10px;
+}
+.ticket-period-pdf-heatmap-key i {
+  display: inline-block;
+  width: 160px;
+  height: 9px;
+  border-radius: 9px;
+}
+.ticket-period-pdf-heatmap-key-gradient {
+  background: linear-gradient(to left, #bbf7d0 0%, #fde047 34%, #fb923c 67%, #dc2626 100%);
+}
+.ticket-period-pdf-heatmap-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.ticket-period-pdf-heatmap-summary article {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  min-height: 58px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 10px;
+}
+.ticket-period-pdf-heatmap-peak-hour {
+  border-color: #fed7aa !important;
+  background: #fff7ed !important;
+}
+.ticket-period-pdf-heatmap-peak-hour strong {
+  color: #c2410c;
+}
+.ticket-period-pdf-heatmap-peak-day {
+  border-color: #bbf7d0 !important;
+  background: #f0fdf4 !important;
+}
+.ticket-period-pdf-heatmap-peak-day strong {
+  color: #15803d;
+}
+.ticket-period-pdf-heatmap-friday {
+  border-color: #bfdbfe !important;
+  background: #eff6ff !important;
+}
+.ticket-period-pdf-heatmap-friday strong {
+  color: #1d4ed8;
+}
+.ticket-period-pdf-heatmap-summary span {
+  color: #64748b;
+  font-size: 10px;
+}
+.ticket-period-pdf-heatmap-summary strong {
+  color: #21366a;
+  font-size: 12px;
+  font-weight: 700;
+}
+.ticket-period-pdf-section h3 {
+  margin: 16px 0 8px;
+  color: #21366a;
+  font-size: 16px;
+}
+.ticket-period-pdf-section table,
+.ticket-period-pdf-timing-card table {
+  width: 100%;
+  border-collapse: collapse;
+  direction: rtl;
+  font-size: 12px;
+}
+.ticket-period-pdf-section th,
+.ticket-period-pdf-section td {
+  border: 1px solid #dbe3f1;
+  padding: 8px;
+  text-align: right;
+  vertical-align: top;
+}
+.ticket-period-pdf-section th {
+  background: #21366a;
+  color: #fff;
+  font-weight: 600;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.ticket-table thead {
+  background-color: #21366a;
+  color: var(--app-background);
+}
+.ticket-table thead th {
+  color: var(--app-background);
+  font-weight: 600;
+}
+.task-analysis-table {
+  width: 100%;
+  table-layout: fixed;
+}
+.task-analysis-table th,
+.task-analysis-table td {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.task-analysis-table .task-number {
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.task-analysis-table .task-name-column { width: calc(38% - 85.12px); }
+.task-analysis-table .task-role-column { width: calc(26% - 58.24px); }
+.task-analysis-table .task-number-column { width: 112px; min-width: 112px; max-width: 112px; }
+.task-analysis-table .task-progress-column { width: calc(36% - 80.64px); }
+.task-analysis-table .task-supervisor-column { width: calc(42% - 94.08px); }
+.task-analysis-table .task-average-column { width: 240px; min-width: 240px; max-width: 240px; }
+.task-analysis-table .task-rank-column { width: 80px; min-width: 80px; max-width: 80px; }
+.task-analysis-table .task-school-column { width: calc(52% - 99.84px); }
+.task-analysis-table .task-top-supervisor-column { width: calc(48% - 92.16px); }
+.task-analysis-table .task-repeated-school-column,
+.task-analysis-table .task-repeated-category-column { width: calc(32% - 35.84px); }
+.task-analysis-table .task-dates-column { width: calc(36% - 40.32px); }
+.ticket-period-pdf-two-tables {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
 @media print {
   .dashboard-page *,
   .dashboard-page *::before,
@@ -3273,12 +3854,12 @@ th {
   inset-inline-start: -100000px;
   top: 0;
   z-index: -1;
-  width: 1100px;
+  width: 816px;
   overflow: visible;
   pointer-events: none;
 }
 .report-export-mode {
-  width: 1100px;
+  width: 816px;
   max-width: none;
   transform: scale(var(--report-export-scale, 1));
   transform-origin: top right;
@@ -3354,7 +3935,7 @@ th {
   padding: 14px 16px;
 }
 .report-export-long-page {
-  width: 1056px;
+  width: 816px;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 16px;
@@ -3443,7 +4024,9 @@ th {
   border-radius: 16px;
   background: #fff;
 }
-.report-export-long-page .report-line-chart.ticket-sla-svg { height: 300px; }
+.report-line-chart.ticket-sla-svg { height: 220px; margin: 0; }
+.report-export-mode .report-line-chart.ticket-sla-svg,
+.report-export-long-page .report-line-chart.ticket-sla-svg { height: 220px; }
 .ticket-category-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3456,6 +4039,9 @@ th {
   font-size: 17px;
   font-weight: 800;
 }
+.report-design-card-with-description .report-design-title { margin-bottom: 2px; }
+.report-design-description { margin: 0 0 16px; color: #68728a; font-size: 12px; line-height: 1.6; }
+.report-export-long-page .report-design-card-with-description .report-design-description { margin-bottom: 8px; }
 .report-design-header {
   position: relative;
   padding: 22px 28px;
@@ -3470,6 +4056,9 @@ th {
   align-items: center;
   gap: 24px;
 }
+.report-header-title { min-width: 0; }
+.report-header-title-with-metrics { flex: 1 1 auto; }
+.report-header-summary-metrics { flex: 0 0 auto; }
 .report-design-logo {
   width: 160px;
   height: 72px;
@@ -3502,14 +4091,173 @@ th {
 .report-legend .green, .report-supervisor-legend .green, .report-donut-key .green { background: #17825a; }.report-legend .navy { background: #21366a; }.report-supervisor-legend .red { background: #c0392b; }.report-supervisor-legend .empty, .report-donut-key .empty { background: #c9d1e3; }.report-legend .dash { border-top: 2px dashed #b86e00; }
 .ticket-sla-legend .red { background: #c0392b; }
 .report-summary-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+.report-summary-grid.ticket-report-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.ticket-report-metrics .report-summary-card { min-width: 0; padding: 14px 8px; }
 .report-summary-card { min-height: 104px; padding: 18px 20px; border: 1px solid #e3e8f2; border-top: 4px solid #21366a; border-radius: 16px; background: #fff; }
 .report-summary-card span { color: #55617f; font-size: 12px; }.report-summary-card b { display: block; margin-top: 6px; color: #16213d; font-size: 32px; line-height: 1.1; }.report-summary-card.green { border-top-color: #17825a; }.report-summary-card.green b { color: #17825a; }.report-summary-card.red { border-top-color: #c0392b; }.report-summary-card.red b { color: #c0392b; }.report-summary-card.amber { border-top-color: #d79527; }.report-summary-card.amber b { color: #b86e00; }
+.report-export-long-page .ticket-report-metrics .report-summary-card { min-height: 58px; padding: 8px 10px; }
+.report-export-long-page .ticket-report-metrics .report-summary-card b { margin-top: 3px; font-size: 29px; }
+.report-export-long-page .ticket-analysis-report-section > .report-design-card {
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 3px 12px rgb(15 23 42 / 7%);
+}
+.report-export-long-page .ticket-analysis-report-section .report-design-card > .report-design-title {
+  margin: 0 0 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #21366a;
+  font-size: 16px;
+  font-weight: 800;
+}
+.report-export-long-page .ticket-analysis-report-section .report-design-card > .report-design-description {
+  margin: 0 0 12px;
+  color: #68728a;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.report-export-long-page .ticket-report-metrics .report-summary-card {
+  border-width: 1px;
+  border-top-width: 4px;
+  box-shadow: 0 2px 7px rgb(15 23 42 / 6%);
+}
+.report-export-long-page .ticket-report-metrics .report-summary-card.blue {
+  border-color: #bfdbfe;
+  border-top-color: #2563eb;
+  background: #eff6ff;
+}
+.report-export-long-page .ticket-report-metrics .report-summary-card.blue b { color: #1d4ed8; }
+.report-export-long-page .ticket-report-metrics .report-summary-card.green {
+  border-color: #bbf7d0;
+  border-top-color: #16a34a;
+  background: #f0fdf4;
+}
+.report-export-long-page .ticket-report-metrics .report-summary-card.green b { color: #15803d; }
+.report-export-long-page .ticket-report-metrics .report-summary-card.red {
+  border-color: #fecaca;
+  border-top-color: #dc2626;
+  background: #fef2f2;
+}
+.report-export-long-page .ticket-report-metrics .report-summary-card.red b { color: #b91c1c; }
+.report-export-long-page .ticket-report-metrics .report-summary-card.amber {
+  border-color: #fde68a;
+  border-top-color: #eab308;
+  background: #fefce8;
+}
+.report-export-long-page .ticket-report-metrics .report-summary-card.amber b { color: #a16207; }
+.report-export-long-page .ticket-report-metrics .report-summary-card.slate {
+  border-color: #e2e8f0;
+  border-top-color: #64748b;
+  background: #f8fafc;
+}
+.report-export-long-page .ticket-analysis-report-section .ticket-sla-summary {
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid #e3e8f2;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(15 23 42 / 6%);
+}
+.report-export-long-page .ticket-analysis-report-section .ticket-sla-summary .report-donut {
+  width: 220px;
+  height: 220px;
+}
+.report-export-long-page .ticket-analysis-report-section .ticket-sla-summary .report-donut::before {
+  width: 158px;
+  height: 158px;
+}
+.report-export-long-page .ticket-analysis-report-section .ticket-priority-item {
+  border-top: 4px solid var(--ticket-priority-color);
+  box-shadow: 0 2px 7px rgb(15 23 42 / 6%);
+}
+.report-export-long-page .ticket-analysis-report-section .ticket-priority-item.critical { background: #fef2f2; }
+.report-export-long-page .ticket-analysis-report-section .ticket-priority-item.high { background: #fffbeb; }
+.report-export-long-page .ticket-analysis-report-section .ticket-priority-item.medium { background: #f0f9ff; }
+.report-export-long-page .ticket-analysis-report-section .ticket-priority-item.low { background: #f0fdf4; }
+.ticket-sla-summary { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 14px; align-items: center; }
+.ticket-sla-summary .report-donut-key { gap: 9px; font-size: 13px; }
+.ticket-sla-summary .report-donut-key b { margin-inline-start: 6px; font-size: 20px; }
+.ticket-sla-summary .report-donut-key i { width: 10px; height: 10px; margin-inline-end: 6px; border-radius: 50%; }
+.ticket-sla-key-within i { background: #17825a; }
+.ticket-sla-key-breached i { background: #c0392b; }
+.ticket-sla-key-manual i { background: #d79527; }
+.ticket-priority-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ticket-priority-item { display: grid; justify-items: center; gap: 4px; padding: 8px 4px; border: 1px solid #e3e8f2; border-radius: 12px; background: #fff; text-align: center; }
+.ticket-priority-item > b { color: #21366a; font-size: 12px; }
+.ticket-priority-item small { color: #68728a; font-size: 10px; }
+.ticket-priority-disc { position: relative; display: grid; width: 66px; height: 66px; place-items: center; border-radius: 50%; background: conic-gradient(var(--ticket-priority-color) var(--ticket-priority-pct), #e8ecf5 0); }
+.ticket-priority-disc::before { position: absolute; width: 54px; height: 54px; border-radius: 50%; background: #fff; content: ''; }
+.ticket-priority-disc strong { z-index: 1; color: var(--ticket-priority-color); font-size: 12px; }
+.ticket-priority-item.critical { --ticket-priority-color: #c0392b; }
+.ticket-priority-item.high { --ticket-priority-color: #d79527; }
+.ticket-priority-item.medium { --ticket-priority-color: #0284c7; }
+.ticket-priority-item.low { --ticket-priority-color: #17825a; }
+.ticket-category-breakdown { min-width: 0; padding: 14px; border: 1px solid #e3e8f2; border-radius: 14px; background: #f8fafc; }
+.ticket-category-breakdown > h3 { margin: 0 0 10px; color: #21366a; font-size: 13px; font-weight: 800; }
+.ticket-category-list { display: grid; gap: 8px; }
+.ticket-category-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(60px, 1fr) auto 58px; gap: 9px; align-items: center; padding: 8px 0; border-bottom: 1px solid #e8ecf3; }
+.ticket-category-row-with-breach { grid-template-columns: minmax(110px, 150px) minmax(140px, 1fr) 54px 54px 64px; gap: 8px; }
+.ticket-category-row:last-child { border-bottom: 0; }
+.ticket-category-row > strong { min-width: 0; color: #39445f; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.ticket-category-bar, .ticket-supervisor-track, .ticket-breach-track { display: flex; height: 9px; overflow: hidden; border-radius: 9px; background: #e8ecf5; direction: rtl; }
+.ticket-category-bar i, .ticket-supervisor-track i { display: block; height: 100%; }
+.ticket-category-bar .compliant, .ticket-supervisor-track .compliant { background: #17825a; }
+.ticket-category-bar .breached, .ticket-supervisor-track .breached { background: #c0392b; }
+.ticket-category-total { color: #68728a; font-size: 10px; white-space: nowrap; }
+.ticket-category-breached-value { color: #c0392b; font-weight: 700; }
+.ticket-compliance-disc { display: inline-flex; min-width: 54px; min-height: 30px; align-items: center; justify-content: center; padding: 3px 6px; border: 1px solid transparent; border-radius: 50px; font-size: 10px; font-weight: 800; white-space: nowrap; }
+.ticket-compliance-disc.good { border-color: #b6e4cc; background: #e3f5eb; color: #087443; }
+.ticket-compliance-disc.warning { border-color: #f1d49a; background: #fff3d8; color: #8a5200; }
+.ticket-compliance-disc.breached { border-color: #f0c2bd; background: #fde9e6; color: #a3281d; }
+.ticket-compliance-disc.neutral { border-color: #e3e8f2; background: #eef1f5; color: #68728a; }
+.ticket-supervisor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ticket-supervisor-grid > .report-design-card:last-child { grid-column: 1 / -1; }
+.ticket-supervisor-card { min-width: 0; padding: 12px; border: 1px solid #e3e8f2; border-radius: 13px; background: #fff; }
+.ticket-supervisor-card.contractor { border-color: #f1d49a; background: #fffaf0; }
+.ticket-supervisor-card.unassigned { border-color: #f0c2bd; background: #fff7f6; }
+.ticket-supervisor-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ticket-supervisor-heading > strong { min-width: 0; color: #263554; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.ticket-supervisor-card.contractor .ticket-supervisor-heading > strong { color: #8a5200; }
+.ticket-supervisor-card.unassigned .ticket-supervisor-heading > strong { color: #a3281d; }
+.ticket-supervisor-track { height: 8px; }
+.ticket-supervisor-counts { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 8px; color: #68728a; font-size: 10px; }
+.ticket-supervisor-counts b { margin-inline-start: 3px; color: #263554; font-size: 11px; }
+.ticket-supervisor-counts span:last-child b { color: #a3281d; }
+.ticket-supervisor-workload { display: block; margin-top: 7px; color: #7a849a; font-size: 9px; }
+.ticket-breach-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.ticket-breach-panels > .report-design-card { min-width: 0; height: 100%; }
+.ticket-breach-list { display: grid; gap: 7px; }
+.ticket-breach-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(45px, 1fr) auto; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid #edf0f5; }
+.ticket-breach-row:last-child { border-bottom: 0; }
+.ticket-breach-school { display: grid; min-width: 0; gap: 2px; }
+.ticket-breach-school strong { color: #39445f; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.ticket-breach-school small { color: #818ba0; font-size: 9px; }
+.ticket-breach-track { height: 7px; background: #f5e4e2; }
+.ticket-breach-track i { display: block; height: 100%; border-radius: inherit; background: #c0392b; }
+.ticket-breach-count { display: grid; justify-items: center; min-width: 36px; color: #a3281d; font-size: 11px; }
+.ticket-breach-count small { color: #8992a5; font-size: 8px; white-space: nowrap; }
+@media (max-width: 700px) {
+  .ticket-supervisor-grid, .ticket-breach-panels { grid-template-columns: 1fr; }
+  .ticket-category-row { grid-template-columns: minmax(0, 1fr) auto 50px; }
+  .ticket-category-bar { grid-column: 1 / -1; grid-row: 2; }
+}
 .report-supervisor-legend { justify-content: flex-start; margin: -8px 0 10px; }
 .report-supervisor-row { display: grid; grid-template-columns: 160px 1fr 80px; gap: 16px; align-items: center; padding: 9px 0; font-size: 14px; }
 .report-supervisor-track { display: flex; height: 14px; overflow: hidden; border-radius: 9px; background: #e8ecf5; }.report-supervisor-track i { display: block; height: 100%; }.report-supervisor-track .green { background: #17825a; }.report-supervisor-track .red { background: #c0392b; }.report-supervisor-row small { color: #55617f; }
 .report-chart-legend { justify-content: flex-start; margin: -8px 0 4px; }.report-line-chart { display: block; width: 100%; height: 340px; margin-top: 8px; direction: ltr; }.report-grid-lines line { stroke: #e8ecf5; }.report-line { fill: none; stroke-width: 3; stroke-linejoin: round; }.report-line.planned { stroke: #21366a; }.report-line.actual { stroke: #17825a; stroke-width: 3.5; }.report-line.forecast { stroke: #b86e00; stroke-width: 2.5; stroke-dasharray: 7 6; }.report-today-line { stroke: #21366a; stroke-dasharray: 3 4; }.report-today-pill { fill: #21366a; }.report-today-label { fill: #fff; font-size: 12px; font-weight: 700; }.report-axis-label { fill: #55617f; font-size: 11px; }
 .report-donut-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, .8fr); gap: 32px; align-items: center; padding: 8px; }.report-donut-summary { display: flex; justify-content: center; align-items: center; gap: 42px; }.report-donut { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; width: 210px; height: 210px; text-align: center; border-radius: 50%; background: conic-gradient(#17825a var(--report-pct), #e1e6f1 0); }.report-donut::before { position: absolute; width: 150px; height: 150px; border-radius: 50%; background: #fff; content: ''; }.report-donut strong, .report-donut span { z-index: 1; }.report-donut strong { font-size: 32px; line-height: 1.1; }.report-donut span { color: #55617f; font-size: 13px; }.report-donut-key { display: grid; gap: 14px; font-size: 15px; font-weight: 600; }.report-donut-key b { margin-inline-start: 10px; font-size: 24px; }.report-donut-key small { padding-top: 10px; border-top: 1px solid #eef1f7; color: #55617f; font-size: 12px; }.report-service-report-list { display: grid; gap: 10px; padding: 14px 0; border-inline-start: 1px solid #e6eaf2; }.report-service-report-list div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; border-bottom: 1px solid #eef1f7; color: #55617f; font-size: 13px; }.report-service-report-list b { color: #21366a; font-size: 15px; }.report-empty { color: #55617f; }
 @media (max-width: 800px) { .report-design-page { padding: 12px; }.report-header-content { align-items: flex-start; flex-wrap: wrap; }.report-design-logo { order: 0; }.report-progress { width: 100%; margin-inline-start: 0; }.report-design-header h1 { font-size: 25px; }.report-service-row { grid-template-columns: 1fr; gap: 8px; }.report-service-heading { display: none; }.report-summary-grid { grid-template-columns: repeat(2, 1fr); }.report-donut-layout { grid-template-columns: 1fr; }.report-donut-summary { flex-direction: column; gap: 20px; }.report-service-report-list { border-inline-start: 0; border-top: 1px solid #e6eaf2; }.report-supervisor-row { grid-template-columns: 110px 1fr 55px; gap: 8px; font-size: 12px; } }
+@media (max-width: 800px) {
+  .report-summary-grid.ticket-report-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .ticket-report-metrics .report-summary-card { min-height: 76px; padding: 8px 3px; }
+  .ticket-report-metrics .report-summary-card span { font-size: 9px; }
+  .ticket-report-metrics .report-summary-card b { margin-top: 3px; font-size: 16px; }
+  .ticket-report-metrics .ticket-priority-disc { width: 44px; height: 44px; }
+  .ticket-report-metrics .ticket-priority-disc::before { width: 36px; height: 36px; }
+  .ticket-report-metrics .ticket-priority-disc strong { font-size: 9px; }
+}
 @media print {
   @page { size: A4 portrait; margin: 8mm; }
   .report-design-page {
@@ -3530,6 +4278,7 @@ th {
   .report-design-page > .report-supervisors-card,
   .report-design-page > .report-cumulative-card { padding: 14px 16px; }
   .report-design-page .report-line-chart { height: 230px; }
+  .report-design-page .report-line-chart.ticket-sla-svg { height: 220px; margin: 0; }
   .report-design-header, .report-design-card, .report-summary-card { break-inside: avoid; page-break-inside: avoid; box-shadow: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .report-design-header { page-break-after: auto; }
   .report-design-card { padding: 14px 16px; }
@@ -3979,6 +4728,161 @@ th {
   border-color: #9eafd2;
   background: #fff;
 }
+.ticket-period-pdf-export.report-export-mode .ticket-period-pdf-summary-layout { display: grid; gap: 10px; }
+.report-export-section-capture .ticket-period-pdf-header-section .report-design-header {
+  padding: 13px 20px;
+}
+.report-export-section-capture .ticket-period-pdf-header-section .report-header-content {
+  gap: 16px;
+}
+.report-export-section-capture .ticket-period-pdf-header-section .report-design-logo {
+  width: 58px;
+  height: 58px;
+  flex: 0 0 58px;
+}
+.report-export-section-capture .ticket-period-pdf-header-section .report-header-title-with-metrics {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.report-export-section-capture .ticket-period-pdf-header-section .report-header-summary-metrics {
+  flex: 0 0 230px;
+}
+.report-export-section-capture .ticket-period-pdf-header-section .report-design-header p {
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.report-export-section-capture .ticket-period-pdf-header-section .report-header-kicker {
+  line-height: 1.2;
+}
+.report-export-section-capture .ticket-period-pdf-header-section .report-last-update {
+  flex: 0 0 96px;
+  max-width: 96px;
+  line-height: 1.2;
+}
+.report-export-section-capture .ticket-period-pdf-header-section .report-last-update-label {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.report-export-section-capture .ticket-period-pdf-header-section .report-last-update strong {
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.report-export-section-capture .ticket-period-pdf-header-metrics .report-summary-card {
+  box-sizing: border-box;
+  min-height: 58px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: #f4f6fb;
+  line-height: 1.1;
+  text-align: center;
+}
+.report-export-section-capture .ticket-period-pdf-header-metrics .report-summary-card b {
+  margin-top: 2px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.report-export-section-capture .ticket-period-pdf-summary-layout .ticket-category-row {
+  padding: 5px 0;
+}
+.report-export-section-capture .ticket-period-pdf-summary-layout .ticket-category-row > strong {
+  line-height: 1.4;
+}
+.report-export-section-capture .ticket-period-pdf-summary-layout .ticket-period-pdf-summary-metrics .report-summary-card {
+  min-height: 72px;
+  padding: 6px 10px;
+  line-height: 1.1;
+}
+.report-export-section-capture .ticket-period-pdf-summary-layout .ticket-period-pdf-summary-metrics .report-summary-card b {
+  margin-top: 2px;
+  line-height: 1.1;
+}
+.report-export-section-capture .ticket-period-pdf-summary-layout .ticket-period-pdf-summary-metrics .report-summary-card small {
+  margin-top: 2px;
+  line-height: 1.1;
+}
+.report-export-section-capture .ticket-period-pdf-category-grid .report-summary-card {
+  min-height: 100px;
+  padding: 4px 10px;
+}
+.report-export-section-capture .ticket-period-pdf-category-grid .ticket-period-pdf-category-count {
+  margin: 2px 0;
+}
+.report-export-section-capture .ticket-period-pdf-category-grid .ticket-period-pdf-category-metrics {
+  margin-bottom: 4px;
+  line-height: 1.1;
+}
+.report-export-section-capture .ticket-period-pdf-heatmap-summary article {
+  min-height: 52px;
+  gap: 2px;
+  padding: 6px 10px;
+  line-height: 1.2;
+}
+.report-export-section-capture .ticket-period-pdf-heatmap-summary strong {
+  line-height: 1.2;
+}
+.ticket-period-pdf-summary-tag,
+.ticket-period-pdf-category-tag,
+.ticket-period-pdf-supervisor-tag {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #e9eef9;
+  color: #21366a;
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.ticket-period-pdf-category-header,
+.ticket-period-pdf-category-total-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 150px) minmax(140px, 1fr) 54px 54px 64px;
+  gap: 8px;
+  align-items: center;
+}
+.ticket-period-pdf-category-header {
+  padding: 0 0 6px;
+  color: #5d6680;
+  font-size: 10px;
+}
+.ticket-period-pdf-category-header > :nth-child(n + 3) { text-align: center; }
+.ticket-period-pdf-category-total-row {
+  margin-top: 6px;
+  padding: 10px 8px;
+  border-radius: 10px;
+  background: #f4f6fb;
+}
+.ticket-period-pdf-category-total-row strong { color: #21366a; font-size: 12px; }
+.ticket-period-pdf-category-total-row b { color: #21366a; font-size: 12px; text-align: center; }
+.ticket-period-pdf-category-total-row .ticket-period-pdf-total-breached { color: #c0392b; }
+.ticket-period-pdf-total-score { color: #fff !important; background: #21366a !important; }
+.report-summary-grid.ticket-period-pdf-header-metrics {
+  grid-template-columns: repeat(3, minmax(66px, 1fr));
+  gap: 8px;
+  width: 230px;
+}
+.ticket-period-pdf-export .ticket-period-pdf-header-metrics .report-summary-card {
+  min-height: 72px;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
+  background: #f4f6fb;
+  text-align: center;
+}
+.ticket-period-pdf-header-metrics .report-summary-card span { font-size: 10px; }
+.ticket-period-pdf-export .ticket-period-pdf-header-metrics .report-summary-card b { margin-top: 3px; font-size: 18px; }
+.ticket-period-pdf-header-metrics .report-summary-card.green b { color: #1a8a5c; }
+.ticket-period-pdf-header-metrics .report-summary-card.red b { color: #c0392b; }
+.report-summary-grid.ticket-period-pdf-summary-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.ticket-period-pdf-export .ticket-period-pdf-summary-metrics .report-summary-card { min-height: 86px; padding: 10px 12px; border-radius: 12px; }
+.ticket-period-pdf-summary-metrics .report-summary-card span { font-size: 11px; }
+.ticket-period-pdf-export .ticket-period-pdf-summary-metrics .report-summary-card b { margin-top: 4px; font-size: 24px; }
+.ticket-period-pdf-summary-metrics .report-summary-card small { display: block; margin-top: 3px; color: #5d6680; font-size: 10px; }
+.ticket-period-pdf-summary-metrics .report-summary-card.blue { border-top-color: #1b78c2; }
+.ticket-period-pdf-summary-metrics .report-summary-card.blue b { color: #1b78c2; }
 
 .attendance-table .attendance-remarks-input:disabled {
   color: #64748b;
@@ -4000,4 +4904,302 @@ th {
   .attendance-table td {
     padding-inline: 5px;
   }
+}
+
+/* ===== Ticket analysis report: one stylesheet for web and PDF (AnalysisReportView) ===== */
+.ticket-analysis-report {
+  width: 100%;
+  max-width: 1100px;
+  box-sizing: border-box;
+  margin-inline: auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #f4f6fb;
+  color: #1b2540;
+}
+.ticket-analysis-report > .report-section-wrapper { display: grid; gap: 14px; min-width: 0; }
+.ticket-analysis-report > .tar-full { grid-column: 1 / -1; }
+.ticket-analysis-report > .report-section-wrapper[id] { scroll-margin-top: 80px; }
+.report-export-section-capture .tar-section { display: grid; gap: 14px; min-width: 0; align-self: stretch; }
+/* Keep the PDF independent of the screen width (older global max-width rules must not leak into captures). */
+.report-design-page.report-export-section-capture { padding: 8px 16px; }
+.tar-section .ticket-category-bar { grid-column: auto; grid-row: auto; }
+
+.tar-section .report-design-card {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid #e1e5ee;
+  border-radius: 14px;
+  background: #fff;
+}
+.tar-section .report-design-card .report-design-title { margin: 0 0 2px; color: #21366a; font-size: 15px; font-weight: 700; line-height: 1.5; }
+.tar-section .report-design-card .report-design-description { margin: 0 0 12px; color: #5d6680; font-size: 11.5px; line-height: 1.5; }
+.tar-tag {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #e9eef9;
+  color: #21366a;
+  font-size: 10.5px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.tar-section .ticket-compliance-disc { min-width: 54px; min-height: 24px; padding: 2px 8px; font-size: 11.5px; justify-self: center; }
+.tar-red { color: #c0392b !important; }
+.tar-empty { margin: 8px 0 0; color: #5d6680; font-size: 12px; }
+.report-row-clickable { cursor: pointer; border-radius: 8px; transition: background-color 0.15s ease; }
+.report-row-clickable:hover { background-color: #f4f6fb; }
+.report-row-clickable:focus-visible { outline: 2px solid #21366a; outline-offset: 2px; }
+
+/* Header: ~100px, logo ~56px, title 22px, tiles 16px */
+.tar-header-section .report-design-header {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  min-height: 100px;
+  padding: 12px 20px;
+  border: 1px solid #e1e5ee;
+  border-bottom: 4px solid #21366a;
+  border-radius: 14px;
+}
+.tar-header-section .report-header-content { flex-wrap: nowrap; align-items: center; width: 100%; gap: 16px; }
+.tar-header-section .report-design-logo { order: 0; width: 56px; height: 56px; flex: 0 0 56px; object-fit: contain; }
+.tar-header-section .report-header-title { flex: 1 1 0; min-width: 0; }
+.tar-header-section .report-header-kicker { color: #5d6680; font-size: 12px; line-height: 1.4; }
+.tar-header-section .report-design-header h1 { color: #21366a; font-size: 22px; font-weight: 800; line-height: 1.3; }
+.tar-header-section .report-design-header p { margin: 0; color: #5d6680; font-size: 11.5px; line-height: 1.4; white-space: nowrap; }
+.tar-header-section .report-header-summary-metrics { flex: 0 0 auto; }
+.tar-header-section .report-last-update { flex: 0 0 auto; max-width: 96px; color: #5d6680; font-size: 10.5px; line-height: 1.4; }
+.tar-header-section .report-last-update strong { color: #1b2540; font-size: 12px; line-height: 1.3; }
+.tar-section .tar-header-metrics { grid-template-columns: repeat(3, 72px); gap: 8px; }
+.tar-section .tar-header-metrics .report-summary-card {
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: #f4f6fb;
+  line-height: 1.2;
+  text-align: center;
+}
+.tar-section .tar-header-metrics .report-summary-card span { display: block; color: #5d6680; font-size: 10px; }
+.tar-section .tar-header-metrics .report-summary-card b { margin-top: 2px; color: #21366a; font-size: 16px; font-weight: 800; line-height: 1.2; white-space: nowrap; }
+.tar-section .tar-header-metrics .report-summary-card.green b { color: #1a8a5c; }
+.tar-section .tar-header-metrics .report-summary-card.red b { color: #c0392b; }
+
+/* Performance summary: fixed ~46px rows */
+.tar-summary-head,
+.tar-summary-card .ticket-category-row,
+.tar-summary-total {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) 70px 70px 74px;
+  gap: 10px;
+  align-items: center;
+}
+.tar-summary-head { padding: 0 0 6px; color: #5d6680; font-size: 11px; }
+.tar-summary-head > :nth-child(n + 3) { text-align: center; }
+.tar-summary-card .ticket-category-row {
+  box-sizing: border-box;
+  height: 46px;
+  padding: 0;
+  border-top: 1px solid #edf0f6;
+  border-bottom: 0;
+}
+.tar-summary-card .ticket-category-row > strong { overflow: hidden; color: #1b2540; font-size: 12.5px; font-weight: 700; line-height: 1.3; }
+.tar-summary-card .ticket-category-row .ticket-supervisor-workload { display: block; margin-top: 1px; color: #5d6680; font-size: 10.5px; font-weight: 400; }
+.tar-summary-card .ticket-category-bar { height: 8px; }
+.tar-summary-card .ticket-category-total { color: #1b2540; font-size: 12.5px; font-weight: 700; text-align: center; }
+.tar-summary-card .ticket-category-breached-value { color: #c0392b; }
+.tar-summary-total {
+  box-sizing: border-box;
+  height: 46px;
+  margin-top: 6px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: #f4f6fb;
+}
+.tar-summary-total strong { color: #21366a; font-size: 12.5px; font-weight: 800; }
+.tar-summary-total b { color: #21366a; font-size: 12.5px; text-align: center; }
+.tar-section .tar-total-score { color: #fff !important; background: #21366a !important; border-color: #21366a !important; }
+
+/* KPI cards: ~72px, numbers 20px */
+.tar-section .tar-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.tar-section .tar-metrics .report-summary-card {
+  box-sizing: border-box;
+  min-height: 0;
+  height: 72px;
+  padding: 7px 12px;
+  border: 1px solid #e1e5ee;
+  border-top: 4px solid #21366a;
+  border-radius: 12px;
+  background: #fff;
+  line-height: 1.2;
+}
+.tar-section .tar-metrics .report-summary-card span { color: #5d6680; font-size: 11.5px; }
+.tar-section .tar-metrics .report-summary-card b { margin-top: 1px; font-size: 20px; font-weight: 800; line-height: 1.2; }
+.tar-section .tar-metrics .report-summary-card small { display: block; margin-top: 1px; color: #5d6680; font-size: 10px; }
+.tar-section .tar-metrics .report-summary-card.green { border-top-color: #1a8a5c; }
+.tar-section .tar-metrics .report-summary-card.green b { color: #1a8a5c; }
+.tar-section .tar-metrics .report-summary-card.amber { border-top-color: #d4900f; }
+.tar-section .tar-metrics .report-summary-card.amber b { color: #d4900f; }
+.tar-section .tar-metrics .report-summary-card.red { border-top-color: #c0392b; }
+.tar-section .tar-metrics .report-summary-card.red b { color: #c0392b; }
+.tar-section .tar-metrics .report-summary-card.orange { border-top-color: #e07b1f; }
+.tar-section .tar-metrics .report-summary-card.orange b { color: #e07b1f; }
+.tar-section .tar-metrics .report-summary-card.blue { border-top-color: #1b78c2; }
+.tar-section .tar-metrics .report-summary-card.blue b { color: #1b78c2; }
+
+/* Supervisors: 27px rows */
+.tar-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+.tar-supervisor-head,
+.tar-supervisor-card .ticket-category-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 64px 56px;
+  gap: 10px;
+  align-items: center;
+}
+.tar-supervisor-head { min-height: 20px; color: #5d6680; font-size: 9.5px; font-weight: 600; }
+.tar-supervisor-head > span { text-align: left; }
+.tar-supervisor-card .ticket-category-row { box-sizing: border-box; height: 27px; padding: 0; border: 0; font-size: 12px; }
+.tar-supervisor-card .ticket-category-row > strong { overflow: hidden; color: #1b2540; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
+.tar-supervisor-card .ticket-category-bar { height: 8px; }
+.tar-supervisor-card .ticket-category-total { color: #1b2540; font-size: 12px; font-weight: 700; text-align: left; }
+.tar-supervisor-rate { color: #21366a; font-size: 12px; font-weight: 700; text-align: left; }
+
+/* Trend: full card width, axis on the right */
+.tar-trend-chart { display: block; width: 100%; height: auto; overflow: visible; }
+.tar-trend-endpoints {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #edf0f6;
+  color: #5d6680;
+  font-size: 11px;
+}
+.tar-trend-endpoints b { color: #21366a; }
+
+/* Compliance donut */
+.tar-compliance { display: flex; align-items: center; gap: 18px; min-height: 150px; }
+.tar-compliance .report-donut-svg { display: block; width: 120px; height: 120px; flex: 0 0 120px; }
+.tar-compliance-key { display: grid; flex: 1; gap: 10px; min-width: 0; color: #1b2540; font-size: 13px; }
+.tar-compliance-key > div:not(.tar-cumulative) { display: flex; align-items: center; gap: 6px; }
+.tar-compliance-key i { width: 10px; height: 10px; border-radius: 50%; }
+.tar-compliance-key i.green { background: #1a8a5c; }
+.tar-compliance-key i.red { background: #c0392b; }
+.tar-compliance-key > div > b { margin-inline-start: auto; color: #21366a; }
+.tar-cumulative { display: grid; gap: 2px; padding-top: 8px; border-top: 1px solid #edf0f6; color: #5d6680; font-size: 11.5px; }
+.tar-cumulative b { color: #21366a; font-size: 17px; }
+.tar-cumulative p { margin: 0; color: #a3281d; font-size: 10px; }
+
+/* Categories: equal cards, side line by compliance tone, bar on a 90–100% scale */
+.tar-category-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.tar-category-card {
+  --tar-tone: #94a3b8;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  height: 104px;
+  padding: 6px 12px;
+  border: 1px solid #e1e5ee;
+  border-inline-start: 3px solid var(--tar-tone);
+  border-radius: 10px;
+  border-start-start-radius: 4px;
+  border-end-start-radius: 4px;
+  background: #fbfcfe;
+}
+.tar-category-card.tone-good { --tar-tone: #1a8a5c; }
+.tar-category-card.tone-warning { --tar-tone: #d4900f; }
+.tar-category-card.tone-breached { --tar-tone: #c0392b; }
+.tar-category-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: #5d6680; font-size: 10.5px; }
+.tar-section .tar-category-score { min-width: 0; min-height: 0; padding: 2px 8px; font-size: 11px; justify-self: auto; }
+.tar-category-name {
+  display: -webkit-box;
+  height: 2.8em;
+  overflow: hidden;
+  color: #1b2540;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.tar-category-count { margin-top: auto; color: #21366a; font-size: 18px; font-weight: 800; line-height: 1.1; }
+.tar-category-count small { margin-inline-start: 4px; color: #5d6680; font-size: 10.5px; font-weight: 400; }
+.tar-category-bar { display: flex; height: 6px; overflow: hidden; border-radius: 6px; background: #e8ebf3; direction: rtl; }
+.tar-category-bar i { display: block; height: 100%; border-radius: 6px; background: var(--tar-tone); }
+
+/* Heatmap: same look on web and PDF */
+.tar-peaks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.tar-peaks article { display: grid; gap: 1px; padding: 7px 12px; border-radius: 10px; color: #5d6680; font-size: 11.5px; line-height: 1.35; }
+.tar-peaks strong { color: #21366a; font-size: 13px; font-weight: 700; }
+.tar-peak-hour { background: #fdf0e0; }
+.tar-peak-day { background: #e3f3ea; }
+.tar-peak-friday { background: #e4eefb; }
+.tar-heatmap { display: grid; gap: 3px; }
+.tar-heatmap-row {
+  display: grid;
+  grid-template-columns: 52px repeat(24, minmax(0, 1fr));
+  gap: 3px;
+  align-items: center;
+  border-radius: 6px;
+}
+.tar-heatmap-hours > span { color: #94a3b8; font-size: 9px; line-height: 1.2; text-align: center; }
+.tar-heatmap-day { overflow: hidden; padding-inline-end: 4px; color: #64748b; font-size: 10.5px; font-weight: 600; text-align: end; white-space: nowrap; direction: rtl; }
+.tar-heatmap-cell {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+.tar-heatmap-row.is-friday { background: #fff7ed; }
+.tar-heatmap-row.is-friday .tar-heatmap-day { color: #c2410c; }
+.tar-heatmap-key { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 8px; color: #64748b; font-size: 10px; }
+.tar-heatmap-key i { display: inline-block; width: 160px; height: 8px; border-radius: 8px; background: linear-gradient(to left, #bbf7d0 0%, #fde047 34%, #fb923c 67%, #dc2626 100%); }
+
+/* Top schools / neighbourhoods: equal row heights in both cards */
+.tar-breach-list { display: grid; }
+.tar-breach-row {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) minmax(36px, 0.6fr) auto;
+  gap: 10px;
+  align-items: center;
+  height: 46px;
+  border-top: 1px solid #edf0f6;
+}
+.tar-breach-row:first-child { border-top: 0; }
+.tar-breach-label { display: grid; gap: 1px; min-width: 0; }
+.tar-breach-label strong,
+.tar-breach-label small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tar-breach-label strong { color: #1b2540; font-size: 12px; font-weight: 600; line-height: 1.35; }
+.tar-breach-label small { color: #5d6680; font-size: 10.5px; line-height: 1.3; }
+.tar-breach-track { display: flex; height: 8px; overflow: hidden; border-radius: 6px; background: #fbe0dc; direction: rtl; }
+.tar-breach-track i { display: block; height: 100%; border-radius: 6px; background: #c0392b; }
+.tar-breach-count { color: #1b2540; font-size: 12px; font-weight: 700; text-align: left; white-space: nowrap; }
+
+@media (max-width: 900px) {
+  /* Scoped to the live page only: PDF captures live outside .ticket-analysis-report, so the export keeps the 816px layout on any screen. */
+  .ticket-analysis-report { grid-template-columns: minmax(0, 1fr); padding: 10px; }
+  .ticket-analysis-report .tar-two { grid-template-columns: minmax(0, 1fr); }
+  .ticket-analysis-report .tar-category-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ticket-analysis-report .tar-section .tar-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ticket-analysis-report .tar-header-section .report-header-content { flex-wrap: wrap; }
+  .ticket-analysis-report .tar-summary-head,
+  .ticket-analysis-report .tar-summary-card .ticket-category-row,
+  .ticket-analysis-report .tar-summary-total { grid-template-columns: 110px minmax(0, 1fr) 46px 46px 64px; gap: 6px; }
 }

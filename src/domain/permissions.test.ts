@@ -38,6 +38,7 @@ const rolePermissions: Record<Role, ReadonlySet<PermissionKey>> = {
     'gatekeepers.export_residence', 'residence.reveal', 'staffing.rules.view', 'staffing.exceptions.manage',
     'attendance.view', 'attendance.manage', 'attendance.import', 'attendance.export',
     'kpi.edit', 'kpi.approve', 'deliverables.edit', 'reports.tools', 'tools.ticket_analysis', 'settings.view',
+    'tickets.view', 'tickets.import', 'tickets.settings',
     'inventory.view', 'inventory.manage_items', 'inventory.receive_stock', 'inventory.adjust', 'inventory.export_order',
   ]),
   area_engineer: new Set([
@@ -84,6 +85,7 @@ const surfaces: Surface[] = [
   },
   { id: 'menu/report-tools', legacyRoles: ['admin', 'project_manager', 'area_engineer', 'report_follower'], requires: ['reports.tools'] },
   { id: 'menu/ticket-analysis', legacyRoles: ['admin', 'project_manager'], requires: ['tools.ticket_analysis'] },
+  { id: 'menu/ticket-database', legacyRoles: ['admin', 'project_manager'], requires: ['tickets.view'] },
   { id: 'menu/plan-visibility', legacyRoles: roles, requires: ['plans.view'] },
   { id: 'route/dashboard', legacyRoles: roles, requires: ['dashboard.view'] },
   { id: 'route/monthly-plans', legacyRoles: roles, requires: ['plans.view'] },
@@ -98,6 +100,7 @@ const surfaces: Surface[] = [
   { id: 'route/account', legacyRoles: roles, requires: ['dashboard.view'] },
   { id: 'route/report-tools', legacyRoles: ['admin', 'project_manager', 'area_engineer', 'report_follower'], requires: ['reports.tools'] },
   { id: 'route/ticket-analysis', legacyRoles: ['admin', 'project_manager'], requires: ['tools.ticket_analysis'] },
+  { id: 'route/ticket-database', legacyRoles: ['admin', 'project_manager'], requires: ['tickets.view'] },
   { id: 'route/settings', legacyRoles: ['admin', 'project_manager'], requires: ['settings.view'] },
   { id: 'route/plan-management', legacyRoles: roles, requires: ['plans.view'] },
   { id: 'route/users', legacyRoles: ['admin'], requires: ['users.manage'] },
@@ -136,6 +139,7 @@ const surfaces: Surface[] = [
   { id: 'action/general-plan-manage', legacyRoles: ['admin', 'project_manager', 'area_engineer'], requires: ['plans.create_delete'] },
   { id: 'action/general-plan-bulk-update', legacyRoles: ['admin', 'project_manager', 'area_engineer'], requires: ['plans.bulk_update_general'] },
   { id: 'action/plan-import', legacyRoles: ['admin', 'project_manager', 'area_engineer'], requires: ['plans.import'] },
+  { id: 'action/ticket-import-preview', legacyRoles: ['admin', 'project_manager'], requires: ['tickets.import'] },
   { id: 'action/cleaner-assignment', legacyRoles: ['admin', 'project_manager', 'area_engineer'], requires: ['workforce.assign_cleaners'] },
   { id: 'action/gatekeeper-manage', legacyRoles: ['admin', 'project_manager', 'area_engineer'], requires: ['gatekeepers.manage'] },
   { id: 'action/gatekeeper-backfill', legacyRoles: ['admin', 'project_manager'], requires: ['gatekeepers.backfill'] },
@@ -221,6 +225,7 @@ describe('permission catalog and legacy role visibility', () => {
       '202611230001_inventory.sql',
       '202611240001_school_supervisor_assignments.sql',
       '202611280003_secure_employee_import.sql',
+      '202612020004_ticket_tracking.sql',
     ].map((file) => readFileSync(new URL(`../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
     const migrationKeys = migrations.flatMap((migration) => {
       const catalogInsert = migration.match(/insert into public\.permissions[\s\S]*?values([\s\S]*?);/);
@@ -229,6 +234,17 @@ describe('permission catalog and legacy role visibility', () => {
         : [];
     }).sort();
     expect([...permissionKeys].sort()).toEqual(migrationKeys);
+  });
+
+  it('does not modify immutable administrator role permissions in the ticket migration', () => {
+    const migration = readFileSync(
+      new URL('../../supabase/migrations/202612020004_ticket_tracking.sql', import.meta.url),
+      'utf8',
+    );
+    const rolePermissionInsert = migration.match(/insert into public\.role_permissions[\s\S]*?;/)?.[0];
+
+    expect(rolePermissionInsert).toContain("where r.key = 'project_manager'");
+    expect(rolePermissionInsert).not.toMatch(/r\.key\s+in\s*\([^)]*'admin'/);
   });
 
   it('filters the inventory sidebar group and each link by permission for every role', () => {

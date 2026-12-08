@@ -20,6 +20,7 @@ import { usePlanSections } from '../lib/usePlanSections';
 import { getPlanSectionDisplayName } from '../domain/planSections';
 import { adminNavigation, filterNavigation, navigation } from './navigation';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
+import { loadOpenTicketAlert } from '../features/tickets/openTicketAlert';
 
 const SchoolsPage = lazy(() =>
   import('../features/schools/SchoolsPage').then((module) => ({ default: module.SchoolsPage })),
@@ -120,11 +121,26 @@ const SettingsHubPage = lazy(() =>
 const StaffingRulesSettingsPage = lazy(() =>
   import('../features/admin/StaffingRulesSettingsPage').then((module) => ({ default: module.StaffingRulesSettingsPage })),
 );
+const TicketPrioritySettingsPage = lazy(() =>
+  import('../features/admin/TicketPrioritySettingsPage').then((module) => ({ default: module.TicketPrioritySettingsPage })),
+);
 const DashboardCardsSettingsPage = lazy(() =>
   import('../features/admin/DashboardCardsSettingsPage').then((module) => ({ default: module.DashboardCardsSettingsPage })),
 );
 const TicketAnalysisPage = lazy(() =>
   import('../features/tickets/TicketAnalysisPage').then((module) => ({ default: module.TicketAnalysisPage })),
+);
+const TicketDatabasePage = lazy(() =>
+  import('../features/tickets/TicketDatabasePage').then((module) => ({ default: module.TicketDatabasePage })),
+);
+const TicketPeriodAnalysisPage = lazy(() =>
+  import('../features/tickets/TicketPeriodAnalysisPage').then((module) => ({ default: module.TicketPeriodAnalysisPage })),
+);
+const TicketTaskAnalysisPage = lazy(() =>
+  import('../features/tickets/TicketPeriodAnalysisPage').then((module) => ({ default: module.TicketTaskAnalysisPage })),
+);
+const OpenTicketsPage = lazy(() =>
+  import('../features/tickets/OpenTicketsPage').then((module) => ({ default: module.OpenTicketsPage })),
 );
 const ReportToolsPage = lazy(() =>
   import('../features/reports/ReportToolsPage').then((module) => ({ default: module.ReportToolsPage })),
@@ -203,7 +219,14 @@ function AppShell({
   const grantedPermissions = usePermissions(permissionKeys);
   const canAccessReportTools = canUseReportTools(grantedPermissions);
   const canManageTicketAnalysis = usePermission('tools.ticket_analysis');
+  const canViewTickets = usePermission('tickets.view');
   const planSections = usePlanSections();
+  const openTicketAlert = useQuery({
+    queryKey: ['open-tickets-alert'],
+    queryFn: loadOpenTicketAlert,
+    enabled: canViewTickets,
+    refetchInterval: 60_000,
+  });
   const customTypes = useQuery({
     queryKey: ['custom-plan-types'],
     queryFn: async () => {
@@ -315,7 +338,14 @@ function AppShell({
                     </button>
                     {expandedGroups[item.label] && <div id={`nav-group-${visibleNavigation.indexOf(item)}`} className="me-4 grid border-e border-slate-200 pe-2">
                       {item.children?.map(({ label, path }) => (
-                        <NavLink key={path} to={path} title={label} className="nav-link min-h-9 text-sm" aria-current={location.pathname === path ? 'page' : undefined}>{label}</NavLink>
+                        <NavLink key={path} to={path} title={label} className="nav-link min-h-9 text-sm" aria-current={location.pathname === path ? 'page' : undefined}>
+                          <span className="flex-1">{label}</span>
+                          {path === '/tickets/open' && (openTicketAlert.data?.count ?? 0) > 0 && (
+                            <span className="ms-auto inline-flex min-w-6 items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-xs font-bold text-white">
+                              {openTicketAlert.data!.count}
+                            </span>
+                          )}
+                        </NavLink>
                       ))}
                     </div>}
                   </>
@@ -414,6 +444,10 @@ function AppShell({
               <Route path="/kpi/:type" element={<RequirePermission permission="kpi.view"><ModulePage section="kpi" profile={profile} /></RequirePermission>} />
               <Route path="/account" element={<RequirePermission permission="dashboard.view"><AccountPage profile={profile} /></RequirePermission>} />
               <Route path="/tools/ticket-analysis" element={<RequirePermission permission="tools.ticket_analysis"><TicketAnalysisPage /></RequirePermission>} />
+              <Route path="/tickets/open" element={<RequirePermission permission="tickets.view"><OpenTicketsPage /></RequirePermission>} />
+              <Route path="/tickets/analysis" element={<RequirePermission permission="tickets.view"><TicketPeriodAnalysisPage /></RequirePermission>} />
+              <Route path="/tickets/tasks" element={<RequirePermission permission="tickets.view"><TicketTaskAnalysisPage /></RequirePermission>} />
+              <Route path="/tickets/database" element={<RequirePermission permission="tickets.view"><TicketDatabasePage /></RequirePermission>} />
               <Route path="/tools/reports" element={<RequirePermission permission="reports.tools"><ReportToolsPage /></RequirePermission>} />
               <Route path="/tools/reports/:toolId" element={<RequirePermission permission="reports.tools"><ReportGeneratorPage /></RequirePermission>} />
               <Route path="/admin/users" element={<RequirePermission permission="users.manage"><AdminUsersPage /></RequirePermission>} />
@@ -425,6 +459,7 @@ function AppShell({
               <Route path="/admin/settings/sync" element={<RequirePermission permission="settings.view"><ModulePage section="admin" type="sync" /></RequirePermission>} />
               <Route path="/admin/settings/eligibility" element={<RequirePermission permission="plans.manage_types"><ModulePage section="admin" type="eligibility" /></RequirePermission>} />
               <Route path="/admin/settings/staffing-rules" element={<RequirePermission permission="staffing.rules.view"><StaffingRulesSettingsPage /></RequirePermission>} />
+              <Route path="/admin/settings/tickets" element={<RequirePermission permission="tickets.settings"><TicketPrioritySettingsPage /></RequirePermission>} />
               <Route path="/admin/settings/name-linking" element={<RequirePermission permission="settings.view"><PlanNameLinkingPage /></RequirePermission>} />
               <Route path="/admin/settings/school-cleanup" element={<RequirePermission permission="schools.cleanup"><SchoolCleanupPage /></RequirePermission>} />
               <Route path="/admin/settings/users" element={<RequirePermission permission="users.manage"><AdminUsersPage /></RequirePermission>} />

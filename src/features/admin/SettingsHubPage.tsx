@@ -155,12 +155,14 @@ export function SettingsHubPage() {
     { title: 'المستخدمون والصلاحيات', description: `الحسابات المسجلة: ${status.data?.users ?? '—'}`, href: '/admin/users', action: 'إدارة المستخدمين', permission: 'users.manage' },
     { title: 'الأدوار والصلاحيات', description: 'إدارة مصفوفة الصلاحيات والأدوار المخصصة', href: '/admin/settings/roles', action: 'إدارة الأدوار', permission: 'users.manage' },
     { title: 'تخصيص لوحة التحكم', description: 'اختيار البطاقات التي تظهر للمستخدمين حسب صلاحياتهم', href: '/admin/settings/dashboard', action: 'تخصيص البطاقات', permission: 'settings.view' },
+    { title: 'إعدادات البلاغات', description: 'ضبط مهلة الاستلام والحل ونسبة التحذير لكل أولوية', href: '/admin/settings/tickets', action: 'إعداد الأولويات', permission: 'tickets.settings' },
   ];
   const sections = [
     { title: 'الربط ومصادر البيانات', cards: [cards[0], cards[4], cards[5]] },
     { title: 'الخطط والعمالة', cards: [cards[1], cards[3], cards[2], cards[7]] },
     { title: 'المستخدمون والصلاحيات', cards: [cards[8], cards[9]] },
     { title: 'تخصيص العرض', cards: [cards[10]] },
+    { title: 'متابعة البلاغات', cards: [cards[11]] },
     { title: 'منطقة الإجراءات الخطرة', cards: [cards[6]], warning: true },
   ];
   return <div className="grid gap-5">

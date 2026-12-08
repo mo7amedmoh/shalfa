@@ -1,59 +1,42 @@
-import type { ReactNode } from 'react';
-import type { CSSProperties } from 'react';
-import type { ReportData, ReportService, ReportSupervisor } from './reportData';
+import {
+  BarRow,
+  ReportCard,
+  ReportHeader,
+  ReportMetricGrid,
+  ReportPercentDonut,
+  ReportProgressRow,
+  ReportTable,
+} from '../../lib/reportKit';
+import type { ReportData, ReportSupervisor } from './reportData';
 
 export type ReportSectionProps = ReportData;
 
 const number = (value: number, format: (value: string | number) => string) => format(value);
 const percent = (value: number, format: (value: string | number) => string) => `${format(value.toFixed(1))}%`;
 
-function SectionCard({ title, children, className = '' }: { title: string; children: ReactNode; className?: string }) {
-  return <section className={`report-design-card ${className}`}><h2 className="report-design-title">{title}</h2>{children}</section>;
-}
+const SectionCard = ReportCard;
 
-function ProgressBar({ value, tone = 'green' }: { value: number; tone?: 'green' | 'navy' | 'red' }) {
-  return <div className="report-design-bar"><i className={`report-design-fill ${tone}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} /></div>;
-}
-
-function ServiceRow({ service, formatNumber }: { service: ReportService; formatNumber: ReportData['formatNumber'] }) {
-  if (service.id !== 'total' && service.planned === 0) {
-    return <div className="report-service-row report-service-no-plan">
-      <div className="report-service-name"><strong>{service.label}</strong><small>لا توجد خطة</small></div>
-      <div className="report-service-empty">لا توجد خطة</div>
-      <div className="report-service-empty">لا توجد خطة</div>
-      <span className="report-percent neutral">—</span>
-    </div>;
-  }
-  return <div className={`report-service-row ${service.id === 'total' ? 'report-service-total' : ''}`}>
-    <div className="report-service-name"><strong>{service.label}</strong><small>{number(service.planned, formatNumber)} زيارة مخططة</small></div>
-    <div><div className="report-numbers"><b className="green-text">{number(service.visited, formatNumber)}</b> منجز <b>{number(service.visitRemaining, formatNumber)}</b> متبقي</div><ProgressBar value={service.visitPercent} /></div>
-    <div><div className="report-numbers"><b className="green-text">{number(service.reportsDone, formatNumber)}</b> منجز <b>{number(service.reportRemaining, formatNumber)}</b> متبقي</div><ProgressBar value={service.reportPercent} tone="navy" /></div>
-    <span className={`report-percent ${service.pillTone}`}>{percent(service.overallPercent, formatNumber)}</span>
-  </div>;
-}
-
-export function HeaderSection({ monthLabel, asOfLabel, lastUpdate, logoPath }: ReportData) {
-  return <header className="report-design-header report-keep">
-    <div className="report-header-content">
-      <img className="report-design-logo" src={logoPath} alt="شلفا" />
-      <div><div className="report-header-kicker">تقرير متابعة الخطة الشهرية</div><h1>{monthLabel}</h1><p>مدارس الرياض · حتى يوم {asOfLabel}</p></div>
-      <div className="report-last-update">آخر تحديث للبيانات<strong><bdi dir="ltr">{lastUpdate}</bdi></strong></div>
-    </div>
-  </header>;
+export function HeaderSection({ monthLabel, asOfLabel, lastUpdate }: ReportData) {
+  return <ReportHeader
+    kicker="تقرير متابعة الخطة الشهرية"
+    title={monthLabel}
+    subtitle={`مدارس الرياض · حتى يوم ${asOfLabel}`}
+    updatedAt={lastUpdate}
+  />;
 }
 
 export function ServicesSection({ services, totalService, formatNumber }: ReportData) {
   return <SectionCard title="ملخص الخدمات">
     <div className="report-service-row report-service-heading"><div>الخدمة</div><div>الزيارات (منجز / متبقي)</div><div>التقارير (منجز / متبقي)</div><div>الإنجاز العام</div></div>
-    {services.map((service) => <ServiceRow key={service.id} service={service} formatNumber={formatNumber} />)}
-    <ServiceRow service={totalService} formatNumber={formatNumber} />
+    {services.map((service) => <ReportProgressRow key={service.id} {...service} label={service.label} percentTone={service.pillTone} formatNumber={formatNumber} />)}
+    <ReportProgressRow {...totalService} label={totalService.label} percentTone={totalService.pillTone} formatNumber={formatNumber} isTotal />
     <div className="report-legend"><span><i className="green" /> الزيارات</span><span><i className="navy" /> التقارير</span></div>
     <p className="report-formula">الإنجاز العام = (الزيارات + التقارير) ÷ (2 × المخطط)</p>
   </SectionCard>;
 }
 
 export function SummarySection({ summaryCards, formatNumber }: ReportData) {
-  return <div className="report-summary-grid">{summaryCards.map((card) => <article key={card.label} className={`report-summary-card ${card.tone}`}><span>{card.label}</span><b>{number(card.value, formatNumber)}</b></article>)}</div>;
+  return <ReportMetricGrid cards={summaryCards} formatNumber={formatNumber} />;
 }
 
 export function SupervisorsSection({ supervisors, formatNumber }: ReportData) {
@@ -64,7 +47,7 @@ export function SupervisorsSection({ supervisors, formatNumber }: ReportData) {
 }
 
 function SupervisorRow({ supervisor, formatNumber }: { supervisor: ReportSupervisor; formatNumber: ReportData['formatNumber'] }) {
-  return <div className="report-supervisor-row"><strong>{supervisor.name}</strong><div className="report-supervisor-track"><i className="green" style={{ width: `${supervisor.donePercent}%` }} /><i className="red" style={{ width: `${supervisor.latePercent}%` }} /></div><small dir="ltr">{number(supervisor.visited, formatNumber)} / {number(supervisor.planned, formatNumber)}</small></div>;
+  return <BarRow name={supervisor.name} donePercent={supervisor.donePercent} latePercent={supervisor.latePercent} value={`${number(supervisor.visited, formatNumber)} / ${number(supervisor.planned, formatNumber)}`} />;
 }
 
 export function CumulativeSection({ chart }: ReportData) {
@@ -88,7 +71,7 @@ export function CumulativeSection({ chart }: ReportData) {
 
 export function ReportsSection({ reports, formatNumber }: ReportData) {
   return <SectionCard title="ملخص التقارير — كل الخدمات" className="report-reports-card">
-    <div className="report-donut-layout"><div className="report-donut-summary"><div className="report-donut" style={{ '--report-pct': `${reports.percent}%` } as CSSProperties}><strong>{percent(reports.percent, formatNumber)}</strong><span>تم رفعها</span></div><div className="report-donut-key"><div><i className="green" /> تم الرفع <b>{number(reports.uploaded, formatNumber)}</b></div><div><i className="empty" /> لم يتم الرفع <b>{number(reports.remaining, formatNumber)}</b></div><small>من إجمالي {number(reports.total, formatNumber)} تقرير مخطط</small></div></div><div className="report-service-report-list">{reports.byService.map((service) => <div key={service.id}><span>{service.label}</span><b dir="ltr">{number(service.uploaded, formatNumber)} / {number(service.planned, formatNumber)}</b></div>)}</div></div>
+    <div className="report-donut-layout"><div className="report-donut-summary"><ReportPercentDonut value={reports.percent} label="تم رفعها" formatValue={(value) => percent(value, formatNumber)} /><div className="report-donut-key"><div><i className="green" /> تم الرفع <b>{number(reports.uploaded, formatNumber)}</b></div><div><i className="empty" /> لم يتم الرفع <b>{number(reports.remaining, formatNumber)}</b></div><small>من إجمالي {number(reports.total, formatNumber)} تقرير مخطط</small></div></div><div className="report-service-report-list">{reports.byService.map((service) => <div key={service.id}><span>{service.label}</span><b dir="ltr">{number(service.uploaded, formatNumber)} / {number(service.planned, formatNumber)}</b></div>)}</div></div>
   </SectionCard>;
 }
 
@@ -96,7 +79,7 @@ export function LateItemsSection({ lateItems, formatNumber }: ReportData) {
   const visibleItems = lateItems.slice(0, 30);
   const remaining = Math.max(0, lateItems.length - visibleItems.length);
   return <SectionCard title="متابعة متأخرات الصيانة">
-    {visibleItems.length ? <div className="report-export-table"><table className="w-full text-sm"><colgroup><col className="report-late-school-column" /><col className="report-late-service-column" /><col className="report-late-kind-column" /><col className="report-late-date-column" /><col className="report-late-days-column" /><col className="report-late-supervisor-column" /></colgroup><thead><tr><th>المدرسة</th><th>الخدمة</th><th>المتأخر</th><th>بداية التأخر</th><th>مدة التأخر</th><th>المشرف</th></tr></thead><tbody>{visibleItems.map((item) => <tr key={item.id}><td>{item.schoolName}</td><td>{item.service}</td><td>{item.kind}</td><td><bdi dir="ltr">{formatNumber(`${item.lateSince.slice(8, 10)}/${item.lateSince.slice(5, 7)}/${item.lateSince.slice(0, 4)}`)}</bdi></td><td>{formatNumber(item.daysLate)} يوم</td><td>{item.supervisorName}</td></tr>)}</tbody></table>{remaining > 0 && <p className="report-export-more">+{formatNumber(remaining)} أخرى</p>}</div> : <p className="report-empty">لا توجد عناصر متأخرة.</p>}
+    {visibleItems.length ? <div className="report-export-table"><ReportTable className="w-full text-sm"><colgroup><col className="report-late-school-column" /><col className="report-late-service-column" /><col className="report-late-kind-column" /><col className="report-late-date-column" /><col className="report-late-days-column" /><col className="report-late-supervisor-column" /></colgroup><thead><tr><th>المدرسة</th><th>الخدمة</th><th>المتأخر</th><th>بداية التأخر</th><th>مدة التأخر</th><th>المشرف</th></tr></thead><tbody>{visibleItems.map((item) => <tr key={item.id}><td>{item.schoolName}</td><td>{item.service}</td><td>{item.kind}</td><td><bdi dir="ltr">{formatNumber(`${item.lateSince.slice(8, 10)}/${item.lateSince.slice(5, 7)}/${item.lateSince.slice(0, 4)}`)}</bdi></td><td>{formatNumber(item.daysLate)} يوم</td><td>{item.supervisorName}</td></tr>)}</tbody></ReportTable>{remaining > 0 && <p className="report-export-more">+{formatNumber(remaining)} أخرى</p>}</div> : <p className="report-empty">لا توجد عناصر متأخرة.</p>}
   </SectionCard>;
 }
 

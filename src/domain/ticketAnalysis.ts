@@ -1,15 +1,23 @@
 import { normalizeImportName, normalizeMinistryNumber, schoolPersonDefault } from './imports';
 import type { CurrentSchoolSupervisors } from './schoolSupervisors';
+import {
+  countEligibleSchoolsForSupervisor,
+  type SupervisorEligibleSchoolSource,
+} from './planEligibility';
 
 export interface TicketRecord {
   id: string;
   priority: string;
+  description: string;
   status: string;
   slaStatus: string;
   categoryGroup: string;
   category: string;
+  categoryGroupRaw?: string;
+  categoryRaw?: string;
   schoolNumber: string;
   schoolName: string;
+  neighbourhood?: string;
   supervisor: string;
   createdAt: Date | null;
   updatedAt: Date | null;
@@ -53,6 +61,14 @@ export interface TicketCount {
   percent: number;
 }
 
+export interface TicketCategorySummary extends TicketCount {
+  withinSla: number;
+  warningSla: number;
+  breachedSla: number;
+  assessed: number;
+  compliancePercent: number | null;
+}
+
 export interface TicketSchoolSummary {
   key: string;
   name: string;
@@ -61,6 +77,18 @@ export interface TicketSchoolSummary {
   resolved: number;
   open: number;
   cancelled: number;
+}
+
+export interface TicketBreachSummary {
+  key: string;
+  label: string;
+  schoolNumber: string;
+  total: number;
+  withinSla: number;
+  warningSla: number;
+  breachedSla: number;
+  assessed: number;
+  compliancePercent: number | null;
 }
 
 export interface RepeatedTicketSummary {
@@ -73,6 +101,7 @@ export interface RepeatedTicketSummary {
 
 export interface TicketSupervisorSummary {
   name: string;
+  kind: 'supervisor' | 'contractor' | 'unassigned';
   total: number;
   resolved: number;
   open: number;
@@ -81,6 +110,9 @@ export interface TicketSupervisorSummary {
   breachedSla: number;
   warningSla: number;
   criticalOpen: number;
+  schoolCount: number;
+  ticketsPerSchool: number | null;
+  compliancePercent: number | null;
 }
 
 export interface TicketAnalysis {
@@ -98,8 +130,8 @@ export interface TicketAnalysis {
   criticalOpen: number;
   statuses: Array<{ label: string; count: number; resolved: number; open: number; cancelled: number }>;
   priorities: TicketCount[];
-  categories: TicketCount[];
-  categoryGroups: TicketCount[];
+  categories: TicketCategorySummary[];
+  categoryGroups: TicketCategorySummary[];
   categoryGroupAvailable: boolean;
   schoolsCount: number;
   categoriesCount: number;
@@ -108,6 +140,7 @@ export interface TicketAnalysis {
     warning: number;
     breached: number;
     unknown: number;
+    manuallyExcluded: number;
     assessed: number;
     compliancePercent: number | null;
     breachPercent: number | null;
@@ -116,6 +149,8 @@ export interface TicketAnalysis {
   resolvedWithDuration: number;
   schoolsByTotal: TicketSchoolSummary[];
   schoolsByOpen: TicketSchoolSummary[];
+  schoolsByBreach: TicketBreachSummary[];
+  neighbourhoodsByBreach: TicketBreachSummary[];
   repeats: {
     groups: number;
     schools: number;
@@ -140,12 +175,15 @@ export interface TicketSchoolSupervisorSource {
   ministryNumber: string;
   ministryKey: string | null;
   sourceFields: Record<string, unknown> | null;
+  buildingType?: string | null;
+  neighbourhood?: string | null;
   currentSupervisor?: CurrentSchoolSupervisors | null;
 }
 
 type TicketField =
   | 'id'
   | 'priority'
+  | 'description'
   | 'status'
   | 'slaStatus'
   | 'categoryGroup'
@@ -161,6 +199,7 @@ type TicketField =
 const fieldAliases: Record<TicketField, readonly string[]> = {
   id: ['معرف الحالة', 'رقم الحالة', 'case id', 'case number', 'ticket id', 'ticket number'],
   priority: ['الاولوية', 'priority', 'urgency'],
+  description: ['الوصف', 'وصف البلاغ', 'description', 'details'],
   status: ['الحالة', 'status', 'state'],
   slaStatus: ['حالة slm', 'حالة sla', 'slm status', 'sla status'],
   categoryGroup: ['الطبقة 2 للفئة', 'الفئة الطبقة 2', 'category level 2'],
@@ -208,18 +247,18 @@ const ticketCategoryRenameEntries = [
 
 const ticketCategoryRenames = new Map<string, string>(ticketCategoryRenameEntries.map(
   ([group, category, renamed]): [string, string] => [
-    `${normalizedText(group)}|${normalizedText(category)}`,
+    `${normalizeTicketText(group)}|${normalizeTicketText(category)}`,
     renamed,
   ],
 ));
 const ticketCategoryRenamesWithoutGroup = new Map<string, string>(ticketCategoryRenameEntries.map(
-  ([, category, renamed]): [string, string] => [normalizedText(category), renamed],
+  ([, category, renamed]): [string, string] => [normalizeTicketText(category), renamed],
 ));
 
 function renameTicketCategory(categoryGroup: string, category: string): string {
-  const normalizedCategory = normalizedText(category);
+  const normalizedCategory = normalizeTicketText(category);
   if (categoryGroup) {
-    const key = `${normalizedText(categoryGroup)}|${normalizedCategory}`;
+    const key = `${normalizeTicketText(categoryGroup)}|${normalizedCategory}`;
     const groupSpecificRename = ticketCategoryRenames.get(key);
     if (groupSpecificRename) return groupSpecificRename;
   }
@@ -240,12 +279,44 @@ export function normalizeTicketSchoolNumber(value: unknown): string {
   return normalizeMinistryNumber(String(value).normalize('NFKC').trim().replace(/^s\s*-\s*/i, ''));
 }
 
+function normalizeTicketSchoolSearchText(value: string): string {
+  return normalizeTicketText(value).replace(/[ءؤئ]/g, '');
+}
+
+export function createTicketSchoolSearchMatcher(
+  schools: readonly { id: string; name: string | null; ministry_no: string | null }[],
+  search: string,
+): ((ticket: { school_id: string | null; school_no_raw: string | null }) => boolean) | null {
+  const normalizedSearch = normalizeTicketSchoolSearchText(search);
+  if (!normalizedSearch) return null;
+
+  const normalizedNumberSearch = normalizeTicketSchoolNumber(search);
+  const matchingSchools = schools.filter((school) => (
+    normalizeTicketSchoolSearchText(school.name ?? '').includes(normalizedSearch)
+    || normalizeTicketSchoolNumber(school.ministry_no).includes(normalizedNumberSearch)
+  ));
+  const matchingSchoolIds = new Set(matchingSchools.map(({ id }) => id));
+  const matchingMinistryNumbers = new Set(matchingSchools
+    .map(({ ministry_no }) => normalizeTicketSchoolNumber(ministry_no))
+    .filter(Boolean));
+
+  return (ticket) => {
+    if (ticket.school_id && matchingSchoolIds.has(ticket.school_id)) return true;
+    const ministryNumber = normalizeTicketSchoolNumber(ticket.school_no_raw);
+    return Boolean(
+      ministryNumber
+      && (matchingMinistryNumbers.has(ministryNumber) || ministryNumber.includes(normalizedNumberSearch)),
+    );
+  };
+}
+
 export function attachSchoolSupervisors(
   tickets: readonly TicketRecord[],
   schools: readonly TicketSchoolSupervisorSource[],
   useSheetFallback = true,
 ): TicketRecord[] {
   const supervisorsByNumber = new Map<string, Set<string>>();
+  const neighbourhoodsByNumber = new Map<string, Set<string>>();
   for (const school of schools) {
     const supervisor = schoolPersonDefault(
       { source_fields: school.sourceFields ?? {} },
@@ -254,8 +325,6 @@ export function attachSchoolSupervisors(
       school.currentSupervisor,
       useSheetFallback,
     );
-    if (!supervisor) continue;
-
     const numbers = new Set([
       normalizeTicketSchoolNumber(school.ministryNumber),
       normalizeTicketSchoolNumber(school.ministryKey),
@@ -263,20 +332,38 @@ export function attachSchoolSupervisors(
         .filter(([header]) => schoolNumberHeaders.has(normalizeImportName(header)))
         .map(([, value]) => normalizeTicketSchoolNumber(value)),
     ]);
+    const neighbourhood = school.neighbourhood?.trim()
+        || Object.entries(school.sourceFields ?? {})
+          .find(([header]) => ['الحي', 'اسم الحي', 'neighborhood', 'neighbourhood'].includes(normalizeImportName(header)))?.[1]
+          ?.toString().trim()
+        || '';
+
     for (const number of numbers) {
       if (!number) continue;
-      const supervisors = supervisorsByNumber.get(number) ?? new Set<string>();
-      supervisors.add(supervisor);
-      supervisorsByNumber.set(number, supervisors);
+        if (supervisor) {
+          const supervisors = supervisorsByNumber.get(number) ?? new Set<string>();
+          supervisors.add(supervisor);
+          supervisorsByNumber.set(number, supervisors);
+        }
+        if (neighbourhood) {
+          const neighbourhoods = neighbourhoodsByNumber.get(number) ?? new Set<string>();
+          neighbourhoods.add(neighbourhood);
+          neighbourhoodsByNumber.set(number, neighbourhoods);
+        }
     }
   }
 
   return tickets.map((ticket) => {
-    if (ticket.supervisor.trim()) return ticket;
     const key = normalizeTicketSchoolNumber(ticket.schoolNumber);
     const supervisors = supervisorsByNumber.get(key);
-    if (!supervisors || supervisors.size !== 1) return ticket;
-    return { ...ticket, supervisor: [...supervisors][0] };
+    const neighbourhoods = neighbourhoodsByNumber.get(key);
+    const supervisor = ticket.supervisor.trim()
+        ? ticket.supervisor
+        : supervisors?.size === 1 ? [...supervisors][0] : ticket.supervisor;
+    const neighbourhood = ticket.neighbourhood?.trim()
+        || (neighbourhoods?.size === 1 ? [...neighbourhoods][0] : '');
+    if (supervisor === ticket.supervisor && neighbourhood === ticket.neighbourhood) return ticket;
+    return { ...ticket, supervisor, neighbourhood };
   });
 }
 
@@ -294,7 +381,7 @@ function textValue(value: unknown): string {
   return String(value).trim();
 }
 
-function normalizedText(value: string): string {
+export function normalizeTicketText(value: string): string {
   return value.normalize('NFKC')
     .toLocaleLowerCase('ar')
     .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
@@ -307,11 +394,11 @@ function normalizedText(value: string): string {
 }
 
 function findColumns(headers: readonly string[]): Partial<Record<TicketField, string>> {
-  const normalizedHeaders = new Map(headers.map((header) => [normalizedText(header), header]));
+  const normalizedHeaders = new Map(headers.map((header) => [normalizeTicketText(header), header]));
   const columns: Partial<Record<TicketField, string>> = {};
   for (const [field, aliases] of Object.entries(fieldAliases) as Array<[TicketField, readonly string[]]>) {
-    const alias = aliases.find((candidate) => normalizedHeaders.has(normalizedText(candidate)));
-    if (alias) columns[field] = normalizedHeaders.get(normalizedText(alias));
+    const alias = aliases.find((candidate) => normalizedHeaders.has(normalizeTicketText(candidate)));
+    if (alias) columns[field] = normalizedHeaders.get(normalizeTicketText(alias));
   }
   return columns;
 }
@@ -352,7 +439,7 @@ function parseDate(value: unknown): Date | null {
 
 function booleanValue(value: unknown): boolean | null {
   if (typeof value === 'boolean') return value;
-  const normalized = normalizedText(textValue(value));
+  const normalized = normalizeTicketText(textValue(value));
   if (['true', 'yes', '1', 'صواب', 'صحيح', 'نعم'].includes(normalized)) return true;
   if (['false', 'no', '0', 'خطا', 'لا'].includes(normalized)) return false;
   return null;
@@ -366,6 +453,7 @@ export function parseTicketRows(rows: readonly Record<string, unknown>[]): Parse
     const fieldLabels: Record<TicketField, string> = {
       id: 'مُعرّف الحالة',
       priority: 'الأولوية',
+      description: 'الوصف',
       status: 'الحالة',
       slaStatus: 'حالة SLA',
       categoryGroup: 'الفئة (الطبقة 2)',
@@ -398,6 +486,7 @@ export function parseTicketRows(rows: readonly Record<string, unknown>[]): Parse
     const getValue = (field: TicketField) => columns[field] ? row[columns[field]!] : '';
     const id = textValue(getValue('id'));
     const priority = textValue(getValue('priority'));
+    const description = textValue(getValue('description'));
     const status = textValue(getValue('status'));
     const slaStatus = textValue(getValue('slaStatus'));
     const categoryGroup = textValue(getValue('categoryGroup'));
@@ -431,10 +520,13 @@ export function parseTicketRows(rows: readonly Record<string, unknown>[]): Parse
     return {
       id: id || `ROW-${index + 2}`,
       priority: priority || 'غير محدد',
+      description,
       status: status || 'غير محدد',
       slaStatus: slaStatus || 'غير محدد',
       categoryGroup,
       category: category ? renameTicketCategory(categoryGroup, category) : 'غير مصنف',
+      categoryGroupRaw: categoryGroup,
+      categoryRaw: category,
       schoolNumber,
       schoolName: schoolName || 'مدرسة غير محددة',
       supervisor,
@@ -515,18 +607,18 @@ export function filterTicketRecordsThroughMonth(
 }
 
 type TicketState = 'resolved' | 'open' | 'cancelled' | 'unknown';
-type SlaState = 'within' | 'warning' | 'breached' | 'unknown';
+type SlaState = 'within' | 'warning' | 'breached' | 'unknown' | 'manually-excluded';
 
 function ticketState(status: string): TicketState {
-  const text = normalizedText(status);
-  if (!text || text === normalizedText('غير محدد')) return 'unknown';
+  const text = normalizeTicketText(status);
+  if (!text || text === normalizeTicketText('غير محدد')) return 'unknown';
   if (text.includes('ملغ') || text.includes('cancel') || text.includes('void')) return 'cancelled';
   if (text.includes('حل') || text.includes('مغلق') || text.includes('closed') || text.includes('resolved') || text.includes('completed')) return 'resolved';
   return 'open';
 }
 
 function slaState(status: string): SlaState {
-  const text = normalizedText(status);
+  const text = normalizeTicketText(status);
   if (
     text.includes('مخترق')
     || text.includes('اختراق')
@@ -582,15 +674,15 @@ export function buildTicketSlaTrend(
 }
 
 function isCritical(priority: string): boolean {
-  const text = normalizedText(priority);
+  const text = normalizeTicketText(priority);
   return text.includes('حرج') || text.includes('عاجل') || text.includes('critical') || text.includes('emergency');
 }
 
 function schoolKey(ticket: TicketRecord): string {
-  const number = normalizedText(ticket.schoolNumber);
+  const number = normalizeTicketText(ticket.schoolNumber);
   if (number) return `number:${number}`;
-  const name = normalizedText(ticket.schoolName);
-  return name && name !== normalizedText('مدرسة غير محددة') ? `name:${name}` : '';
+  const name = normalizeTicketText(ticket.schoolName);
+  return name && name !== normalizeTicketText('مدرسة غير محددة') ? `name:${name}` : '';
 }
 
 function sortedCounts(counter: Map<string, number>, total: number): TicketCount[] {
@@ -601,9 +693,95 @@ function sortedCounts(counter: Map<string, number>, total: number): TicketCount[
   })).sort((left, right) => right.count - left.count || left.label.localeCompare(right.label, 'ar'));
 }
 
-export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorData: boolean): TicketAnalysis {
-  const states = tickets.map((ticket) => ticketState(ticket.status));
-  const slaStates = tickets.map((ticket) => slaState(ticket.slaStatus));
+type SlaBreakdown = { count: number; withinSla: number; warningSla: number; breachedSla: number };
+type BreachBreakdown = SlaBreakdown & { key: string; label: string; schoolNumber: string };
+type SupervisorBreakdown = Omit<TicketSupervisorSummary, 'schoolCount' | 'ticketsPerSchool' | 'compliancePercent'> & {
+  schoolKeys: Set<string>;
+};
+
+function incrementSlaBreakdown(map: Map<string, SlaBreakdown>, label: string, sla: SlaState) {
+  const counts = map.get(label) ?? { count: 0, withinSla: 0, warningSla: 0, breachedSla: 0 };
+  counts.count += 1;
+  if (sla === 'within') counts.withinSla += 1;
+  if (sla === 'warning') counts.warningSla += 1;
+  if (sla === 'breached') counts.breachedSla += 1;
+  map.set(label, counts);
+}
+
+function toTicketCategorySummaries(
+  map: Map<string, SlaBreakdown>,
+  total: number,
+): TicketCategorySummary[] {
+  return [...map].map(([label, counts]) => {
+    const assessed = counts.withinSla + counts.warningSla + counts.breachedSla;
+    return {
+      label,
+      percent: total ? (counts.count / total) * 100 : 0,
+      ...counts,
+      assessed,
+      compliancePercent: assessed ? ((counts.withinSla + counts.warningSla) / assessed) * 100 : null,
+    };
+  }).sort((left, right) => right.count - left.count || left.label.localeCompare(right.label, 'ar'));
+}
+
+function toTicketBreachSummaries(map: Map<string, BreachBreakdown>): TicketBreachSummary[] {
+  return [...map.values()]
+    .map((item) => {
+      const assessed = item.withinSla + item.warningSla + item.breachedSla;
+      const { count, ...summary } = item;
+      return {
+        ...summary,
+        total: count,
+        assessed,
+        compliancePercent: assessed ? ((item.withinSla + item.warningSla) / assessed) * 100 : null,
+      };
+    })
+    .filter((item) => item.breachedSla > 0)
+    .sort((left, right) =>
+      right.breachedSla - left.breachedSla
+      || (right.breachedSla / right.total) - (left.breachedSla / left.total)
+      || right.total - left.total
+      || left.label.localeCompare(right.label, 'ar'));
+}
+
+function addBreachBreakdown(
+  map: Map<string, BreachBreakdown>,
+  key: string,
+  label: string,
+  schoolNumber: string,
+  sla: SlaState,
+) {
+  const counts = map.get(key) ?? { key, label, schoolNumber, count: 0, withinSla: 0, warningSla: 0, breachedSla: 0 };
+  counts.count += 1;
+  if (sla === 'within') counts.withinSla += 1;
+  if (sla === 'warning') counts.warningSla += 1;
+  if (sla === 'breached') counts.breachedSla += 1;
+  map.set(key, counts);
+}
+
+function supervisorGroup(name: string): { key: string; name: string; kind: TicketSupervisorSummary['kind'] } {
+  const normalized = normalizeTicketText(name);
+  if (!normalized || ['غير مسند', 'غير محدد', 'غير معين', 'بدون مشرف', 'unassigned', 'not assigned'].includes(normalized)) {
+    return { key: 'unassigned', name: 'غير مسند', kind: 'unassigned' };
+  }
+  if (['مقاول', 'متعهد', 'contractor', 'vendor'].some((term) => normalized.includes(term))) {
+    return { key: `contractor:${normalized}`, name: name.trim(), kind: 'contractor' };
+  }
+  return { key: `supervisor:${normalized}`, name: name.trim(), kind: 'supervisor' };
+}
+
+export function analyzeTickets(
+  tickets: readonly TicketRecord[],
+  hasSupervisorData: boolean,
+  manuallyExcludedIds: ReadonlySet<string> = new Set(),
+  eligibleSchools: readonly SupervisorEligibleSchoolSource[] = [],
+): TicketAnalysis {
+  const states = tickets.map((ticket) => (
+    manuallyExcludedIds.has(ticket.id) ? 'resolved' : ticketState(ticket.status)
+  ));
+  const slaStates = tickets.map((ticket) => (
+    manuallyExcludedIds.has(ticket.id) ? 'manually-excluded' : slaState(ticket.slaStatus)
+  ));
   const resolved = states.filter((state) => state === 'resolved').length;
   const open = states.filter((state) => state === 'open').length;
   const cancelled = states.filter((state) => state === 'cancelled').length;
@@ -611,6 +789,7 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
   const warning = slaStates.filter((state) => state === 'warning').length;
   const breached = slaStates.filter((state) => state === 'breached').length;
   const unknown = slaStates.filter((state) => state === 'unknown').length;
+  const manuallyExcluded = slaStates.filter((state) => state === 'manually-excluded').length;
   const assessed = within + warning + breached;
   const compliancePercent = assessed ? ((within + warning) / assessed) * 100 : null;
   const breachPercent = assessed ? (breached / assessed) * 100 : null;
@@ -623,11 +802,13 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
 
   const statusGroups = new Map<string, { count: number; resolved: number; open: number; cancelled: number }>();
   const priorityGroups = new Map<string, number>();
-  const categoryGroups = new Map<string, number>();
-  const categoryLevel2Groups = new Map<string, number>();
+  const categoryGroups = new Map<string, SlaBreakdown>();
+  const categoryLevel2Groups = new Map<string, SlaBreakdown>();
   const schools = new Map<string, TicketSchoolSummary>();
+  const schoolsByBreach = new Map<string, BreachBreakdown>();
+  const neighbourhoodsByBreach = new Map<string, BreachBreakdown>();
   const repeats = new Map<string, { schoolKey: string; schoolName: string; category: string; supervisor: string; count: number; open: number }>();
-  const supervisors = new Map<string, TicketSupervisorSummary>();
+  const supervisors = new Map<string, SupervisorBreakdown>();
 
   tickets.forEach((ticket, index) => {
     const state = states[index];
@@ -640,9 +821,9 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
     if (state === 'cancelled') statusGroup.cancelled += 1;
     statusGroups.set(statusLabel, statusGroup);
     priorityGroups.set(ticket.priority || 'غير محدد', (priorityGroups.get(ticket.priority || 'غير محدد') ?? 0) + 1);
-    categoryGroups.set(ticket.category || 'غير مصنف', (categoryGroups.get(ticket.category || 'غير مصنف') ?? 0) + 1);
+    incrementSlaBreakdown(categoryGroups, ticket.category || 'غير مصنف', sla);
     if (ticket.categoryGroup) {
-      categoryLevel2Groups.set(ticket.categoryGroup, (categoryLevel2Groups.get(ticket.categoryGroup) ?? 0) + 1);
+      incrementSlaBreakdown(categoryLevel2Groups, ticket.categoryGroup, sla);
     }
 
     const key = schoolKey(ticket);
@@ -661,8 +842,9 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
       if (state === 'open') school.open += 1;
       if (state === 'cancelled') school.cancelled += 1;
       schools.set(key, school);
+      addBreachBreakdown(schoolsByBreach, key, school.name, school.schoolNumber, sla);
 
-      const categoryKey = normalizedText(ticket.category);
+      const categoryKey = normalizeTicketText(ticket.category);
       if (categoryKey) {
         const repeatKey = `${key}|${categoryKey}`;
         const repeat = repeats.get(repeatKey) ?? {
@@ -680,9 +862,16 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
       }
     }
 
-    if (ticket.supervisor) {
-      const supervisor = supervisors.get(ticket.supervisor) ?? {
-        name: ticket.supervisor,
+    const neighbourhood = ticket.neighbourhood?.trim();
+    const neighbourhoodKey = neighbourhood ? normalizeTicketText(neighbourhood) : '';
+    if (neighbourhoodKey) {
+      addBreachBreakdown(neighbourhoodsByBreach, neighbourhoodKey, neighbourhood ?? '', '', sla);
+    }
+
+    const supervisorGroupInfo = supervisorGroup(ticket.supervisor);
+    const supervisor = supervisors.get(supervisorGroupInfo.key) ?? {
+        name: supervisorGroupInfo.name,
+        kind: supervisorGroupInfo.kind,
         total: 0,
         resolved: 0,
         open: 0,
@@ -691,17 +880,18 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
         breachedSla: 0,
         warningSla: 0,
         criticalOpen: 0,
+        schoolKeys: new Set<string>(),
       };
-      supervisor.total += 1;
-      if (state === 'resolved') supervisor.resolved += 1;
-      if (state === 'open') supervisor.open += 1;
-      if (state === 'cancelled') supervisor.cancelled += 1;
-      if (sla === 'within') supervisor.withinSla += 1;
-      if (sla === 'warning') supervisor.warningSla += 1;
-      if (sla === 'breached') supervisor.breachedSla += 1;
-      if (state === 'open' && isCritical(ticket.priority)) supervisor.criticalOpen += 1;
-      supervisors.set(ticket.supervisor, supervisor);
-    }
+    supervisor.total += 1;
+    if (state === 'resolved') supervisor.resolved += 1;
+    if (state === 'open') supervisor.open += 1;
+    if (state === 'cancelled') supervisor.cancelled += 1;
+    if (sla === 'within') supervisor.withinSla += 1;
+    if (sla === 'warning') supervisor.warningSla += 1;
+    if (sla === 'breached') supervisor.breachedSla += 1;
+    if (state === 'open' && isCritical(ticket.priority)) supervisor.criticalOpen += 1;
+    if (key) supervisor.schoolKeys.add(key);
+    supervisors.set(supervisorGroupInfo.key, supervisor);
   });
 
   const repeatedGroups = [...repeats.values()].filter((item) => item.count > 1);
@@ -711,6 +901,27 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
     right.open - left.open || left.name.localeCompare(right.name, 'ar'));
   const topRepeats = repeatedGroups.sort((left, right) =>
     right.count - left.count || left.schoolName.localeCompare(right.schoolName, 'ar') || left.category.localeCompare(right.category, 'ar'));
+  const supervisorSummaries = [...supervisors.values()]
+    .map(({ schoolKeys, ...supervisor }) => {
+      const assessed = supervisor.withinSla + supervisor.warningSla + supervisor.breachedSla;
+      const schoolCount = eligibleSchools.length
+        ? countEligibleSchoolsForSupervisor(eligibleSchools, supervisor.name)
+        : schoolKeys.size;
+      return {
+        ...supervisor,
+        schoolCount,
+        ticketsPerSchool: schoolCount ? supervisor.total / schoolCount : null,
+        compliancePercent: assessed
+          ? ((supervisor.withinSla + supervisor.warningSla) / assessed) * 100
+          : null,
+      };
+    })
+    .sort((left, right) => {
+      const kindOrder = { supervisor: 0, contractor: 1, unassigned: 2 };
+      return kindOrder[left.kind] - kindOrder[right.kind]
+        || right.total - left.total
+        || left.name.localeCompare(right.name, 'ar');
+    });
   const firstCreatedTimestamp = dates.reduce((value, date) => Math.min(value, date.getTime()), Number.POSITIVE_INFINITY);
   const lastCreatedTimestamp = dates.reduce((value, date) => Math.max(value, date.getTime()), Number.NEGATIVE_INFINITY);
 
@@ -721,16 +932,16 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
     resolved,
     open,
     cancelled,
-    assigned: tickets.filter((ticket) => normalizedText(ticket.status).includes('تعيين') || normalizedText(ticket.status).includes('assigned')).length,
-    inProgress: tickets.filter((ticket) => normalizedText(ticket.status).includes('قيد التنفيذ') || normalizedText(ticket.status).includes('in progress')).length,
-    consultantApproval: tickets.filter((ticket) => normalizedText(ticket.status).includes('موافقة الاستشاري') || normalizedText(ticket.status).includes('consultant')).length,
+    assigned: tickets.filter((ticket) => normalizeTicketText(ticket.status).includes('تعيين') || normalizeTicketText(ticket.status).includes('assigned')).length,
+    inProgress: tickets.filter((ticket) => normalizeTicketText(ticket.status).includes('قيد التنفيذ') || normalizeTicketText(ticket.status).includes('in progress')).length,
+    consultantApproval: tickets.filter((ticket) => normalizeTicketText(ticket.status).includes('موافقة الاستشاري') || normalizeTicketText(ticket.status).includes('consultant')).length,
     reopened: tickets.filter((ticket) => ticket.reopened === true).length,
     critical: tickets.filter((ticket) => isCritical(ticket.priority)).length,
     criticalOpen: tickets.filter((ticket, index) => states[index] === 'open' && isCritical(ticket.priority)).length,
     statuses: [...statusGroups].map(([label, counts]) => ({ label, ...counts })).sort((left, right) => right.count - left.count || left.label.localeCompare(right.label, 'ar')),
     priorities: sortedCounts(priorityGroups, tickets.length),
-    categories: sortedCounts(categoryGroups, tickets.length),
-    categoryGroups: sortedCounts(categoryLevel2Groups, tickets.length),
+    categories: toTicketCategorySummaries(categoryGroups, tickets.length),
+    categoryGroups: toTicketCategorySummaries(categoryLevel2Groups, tickets.length),
     categoryGroupAvailable: tickets.some((ticket) => Boolean(ticket.categoryGroup)),
     schoolsCount: schools.size,
     categoriesCount: categoryGroups.size,
@@ -739,6 +950,7 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
       warning,
       breached,
       unknown,
+      manuallyExcluded,
       assessed,
       compliancePercent,
       breachPercent,
@@ -749,6 +961,8 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
     resolvedWithDuration: resolvedDurations.length,
     schoolsByTotal: sortedSchools.slice(0, 15),
     schoolsByOpen: openSchools.slice(0, 15),
+    schoolsByBreach: toTicketBreachSummaries(schoolsByBreach).slice(0, 10),
+    neighbourhoodsByBreach: toTicketBreachSummaries(neighbourhoodsByBreach).slice(0, 10),
     repeats: {
       groups: repeatedGroups.length,
       schools: new Set(repeatedGroups.map((item) => item.schoolKey)).size,
@@ -763,8 +977,7 @@ export function analyzeTickets(tickets: readonly TicketRecord[], hasSupervisorDa
         open: repeatedOpen,
       })),
     },
-    supervisors: [...supervisors.values()].sort((left, right) =>
-      right.total - left.total || left.name.localeCompare(right.name, 'ar')),
+    supervisors: supervisorSummaries,
     hasSupervisorData,
   };
 }

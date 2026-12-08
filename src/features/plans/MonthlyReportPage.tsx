@@ -18,6 +18,7 @@ import { fetchAllPages, supabase } from '../../lib/supabase';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { loadXlsx } from '../../lib/xlsx';
 import { exportReportPdf } from '../../lib/reportPdf';
+import { ReportPage } from '../../lib/reportKit';
 import { excludeIneligibleSupervisor } from '../../domain/schoolSupervisors';
 import { isSupervisorEligibleEmployee } from '../../domain/workforce';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
@@ -255,7 +256,7 @@ export function MonthlyReportPage({ fixture }: { fixture?: LoadedReport } = {}) 
     {report.error && <StateBox tone="error">تعذر تحميل التقرير: {report.error.message}</StateBox>}
     {report.isLoading && <StateBox>جارٍ تحميل التقرير…</StateBox>}
     {!report.isLoading && !report.error && !rows.length && <StateBox>لا توجد خطط شهرية مسجلة لهذا الشهر.</StateBox>}
-    {!report.isLoading && !report.error && rows.length > 0 && <div ref={reportElementRef} className="report-design-page">{getReportLayout(layout).map(({ id, component: Section }) => <div key={id} data-section-id={id} className="report-section-wrapper"><Section {...data} /></div>)}</div>}
+    {!report.isLoading && !report.error && rows.length > 0 && <ReportPage ref={reportElementRef}>{getReportLayout(layout).map(({ id, component: Section }) => <div key={id} data-section-id={id} className="report-section-wrapper"><Section {...data} /></div>)}</ReportPage>}
     {customizing && <ReportCustomization layout={draftLayout} setLayout={setDraftLayout} onClose={() => setCustomizing(false)} onSave={async () => {
       const user = (await supabase?.auth.getUser())?.data.user;
       if (user && supabase) {

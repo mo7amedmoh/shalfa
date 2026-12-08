@@ -13,6 +13,32 @@ export interface SchoolSourceRecord {
   sourceFields: Record<string, unknown>;
 }
 
+export interface SupervisorEligibleSchoolSource {
+  id: string;
+  sourceFields: Record<string, unknown> | null;
+  buildingType?: string | null;
+  supervisorNames?: readonly (string | null | undefined)[];
+}
+
+export function countEligibleSchoolsForSupervisor(
+  schools: readonly SupervisorEligibleSchoolSource[],
+  supervisorName: string,
+  buildingTypeHeader = 'نوع المبنى',
+): number {
+  const normalizedSupervisor = normalizeEligibilityValue(supervisorName);
+  if (!normalizedSupervisor) return 0;
+
+  return schools.filter((school) => {
+    const names = school.supervisorNames ?? [];
+    if (!names.some((name) => normalizeEligibilityValue(name) === normalizedSupervisor)) return false;
+
+    const sourceBuildingType = school.sourceFields?.[buildingTypeHeader];
+    const buildingType = normalizeEligibilityValue(sourceBuildingType ?? school.buildingType);
+    return buildingType === normalizeEligibilityValue('مستقل')
+      || buildingType === normalizeEligibilityValue('مشترك اساسي');
+  }).length;
+}
+
 export function normalizeEligibilityValue(value: unknown): string {
   return typeof value === 'string'
     ? value.normalize('NFKC')

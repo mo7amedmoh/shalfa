@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { eligibleSchoolIds, normalizeEligibilityValue, type PlanEligibilityConfig } from './planEligibility';
+import {
+  countEligibleSchoolsForSupervisor,
+  eligibleSchoolIds,
+  normalizeEligibilityValue,
+  type PlanEligibilityConfig,
+} from './planEligibility';
 import type { GeneralPlanType, PlanType } from './types';
 
 const config: PlanEligibilityConfig = {
@@ -18,6 +23,28 @@ const schools = [
 ];
 
 describe('configurable school plan eligibility', () => {
+  it('counts independent and primary shared schools only for supervisor workload', () => {
+    const schools = [
+      ...['مستقل', 'مستقل', 'مستقل'].map((buildingType, index) => ({
+        id: `independent-${index}`,
+        sourceFields: { 'نوع المبنى': buildingType },
+        supervisorNames: ['مشرف الاختبار'],
+      })),
+      ...['مشترك اساسي', 'مشترك أساسي'].map((buildingType, index) => ({
+        id: `shared-${index}`,
+        sourceFields: { 'نوع المبنى': buildingType },
+        supervisorNames: ['مشرف الاختبار'],
+      })),
+      ...['مشترك ملحق', 'مشترك ملحق'].map((buildingType, index) => ({
+        id: `annex-${index}`,
+        sourceFields: { 'نوع المبنى': buildingType },
+        supervisorNames: ['مشرف الاختبار'],
+      })),
+    ];
+
+    expect(countEligibleSchoolsForSupervisor(schools, 'مشرف الاختبار')).toBe(5);
+  });
+
   it('treats hamza and unhamza shared-primary values as the same category', () => {
     expect(normalizeEligibilityValue('مشترك أساسي')).toBe(normalizeEligibilityValue('مشترك اساسي'));
     expect(eligibleSchoolIds([

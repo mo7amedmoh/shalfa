@@ -1,6 +1,6 @@
 import {
   BadgeCheck, Building2, CalendarDays, ClipboardCheck, FileText, Gauge,
-  LayoutDashboard, Settings2, Users, Package,
+  LayoutDashboard, Settings2, Users, Package, Siren,
 } from 'lucide-react';
 import { buildCustomMenu, type CustomPlanType } from '../domain/customPlans';
 import { getPlanSectionDisplayName, isPlanTypeSectionActive, type PlanSection } from '../domain/planSections';
@@ -44,6 +44,16 @@ export const navigation: NavigationEntry[] = [
       { label: 'غسيل الخزانات', path: '/general-plans/tank_washing', permission: 'plans.view' },
       { label: 'مكافحة الآفات ورش المبيدات', path: '/general-plans/pest_control', permission: 'plans.view' },
       { label: 'خطط الاستعداد السنوية', path: '/general-plans/annual_readiness', permission: 'plans.view' },
+    ],
+  },
+    {
+    label: 'متابعة البلاغات',
+    icon: Siren,
+    children: [
+      { label: 'البلاغات المفتوحة', path: '/tickets/open', permission: 'tickets.view' },
+      { label: 'تحليل البلاغات', path: '/tickets/analysis', permission: 'tickets.view' },
+      { label: 'تحليل المهام', path: '/tickets/tasks', permission: 'tickets.view' },
+      { label: 'قاعدة بيانات البلاغات', path: '/tickets/database', permission: 'tickets.view' },
     ],
   },
   { label: 'المباني المدرسية', path: '/schools', icon: Building2, permission: 'schools.view' },

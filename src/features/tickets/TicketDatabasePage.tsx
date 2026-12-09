@@ -25,6 +25,7 @@ import { TicketManualResolutionDialog } from './TicketManualResolutionDialog';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { fetchAllPages, supabase } from '../../lib/supabase';
 import { readTicketSpreadsheetRows } from './ticketSpreadsheet';
+import { TicketDatabaseBrowser } from './TicketDatabaseBrowser';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const allowedFileExtension = /\.(csv|xls|xlsx)$/i;
@@ -284,7 +285,7 @@ export function TicketDatabasePage() {
     <div className="space-y-5">
       <header>
         <h1 className="text-2xl font-bold text-slate-900">قاعدة بيانات البلاغات</h1>
-        <p className="mt-1 text-sm text-slate-600">مراجعة ملفات البلاغات ومقارنة محتواها بقاعدة البيانات قبل أي استيراد.</p>
+        <p className="mt-1 text-sm text-slate-600">عرض البلاغات المخزنة وتصفيتها وتصديرها، ومراجعة ملفات البلاغات قبل الاستيراد.</p>
       </header>
 
       {manualResolutionError && !manualResolutionTicket && (
@@ -368,6 +369,8 @@ export function TicketDatabasePage() {
           </section>
         </>
       )}
+
+      {referencesQuery.data && <TicketDatabaseBrowser tickets={referencesQuery.data.tickets} />}
 
       <section className="card space-y-4 p-5">
         <div className="flex items-start gap-3">

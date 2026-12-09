@@ -451,17 +451,17 @@ export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTic
       )}
 
       <div aria-label="تصفية البلاغات المخزنة" role="group" className="grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="grid gap-1 text-sm font-semibold">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">
           من تاريخ
-          <input type="date" value={filters.fromDate} max={filters.toDate || undefined} onChange={(event) => updateFilter('fromDate', event.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2" />
+          <input type="date" value={filters.fromDate} max={filters.toDate || undefined} onChange={(event) => updateFilter('fromDate', event.target.value)} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
         </label>
-        <label className="grid gap-1 text-sm font-semibold">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">
           إلى تاريخ
-          <input type="date" value={filters.toDate} min={filters.fromDate || undefined} onChange={(event) => updateFilter('toDate', event.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2" />
+          <input type="date" value={filters.toDate} min={filters.fromDate || undefined} onChange={(event) => updateFilter('toDate', event.target.value)} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
         </label>
-        <label className="grid gap-1 text-sm font-semibold">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">
           الحالة
-          <select value={filters.status} onChange={(event) => updateFilter('status', event.target.value as TicketBrowserFilters['status'])} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <select value={filters.status} onChange={(event) => updateFilter('status', event.target.value as TicketBrowserFilters['status'])} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="all">كل الحالات</option>
             <option value="not-cancelled">الكل عدا الملغى</option>
             {(Object.keys(TICKET_BROWSER_STATUS_LABELS) as TicketBrowserStatus[]).map((status) => (
@@ -469,43 +469,43 @@ export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTic
             ))}
           </select>
         </label>
-        <label className="grid gap-1 text-sm font-semibold">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">
           الالتزام
-          <select value={filters.compliance} onChange={(event) => updateFilter('compliance', event.target.value as TicketBrowserFilters['compliance'])} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <select value={filters.compliance} onChange={(event) => updateFilter('compliance', event.target.value as TicketBrowserFilters['compliance'])} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="all">الكل</option>
             {(Object.keys(TICKET_BROWSER_COMPLIANCE_LABELS) as TicketBrowserCompliance[]).map((compliance) => (
               <option key={compliance} value={compliance}>{TICKET_BROWSER_COMPLIANCE_LABELS[compliance]}</option>
             ))}
           </select>
         </label>
-        <label className="grid gap-1 text-sm font-semibold">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">
           المسؤول
-          <select value={filters.responsible} onChange={(event) => updateFilter('responsible', event.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <select value={filters.responsible} onChange={(event) => updateFilter('responsible', event.target.value)} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="all">كل المسؤولين</option>
             {responsibleOptions.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
         </label>
-        <label className="grid gap-1 text-sm font-semibold">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">
           الأولوية
-          <select value={filters.priority} onChange={(event) => updateFilter('priority', event.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <select value={filters.priority} onChange={(event) => updateFilter('priority', event.target.value)} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="all">كل الأولويات</option>
             {priorityOptions.map((label) => <option key={label} value={label}>{label}</option>)}
           </select>
         </label>
-        <label className="grid gap-1 text-sm font-semibold">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">
           الفئة
-          <select value={filters.category} onChange={(event) => updateFilter('category', event.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <select value={filters.category} onChange={(event) => updateFilter('category', event.target.value)} className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2">
             <option value="all">كل الفئات</option>
             {categoryOptions.map(({ key, label }) => <option key={key} value={key}>{label || key}</option>)}
           </select>
         </label>
-        <label className="grid gap-1 text-sm font-semibold">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold">
           المدرسة أو الحي
-          <input type="search" value={textInputs.school} onChange={(event) => setTextInputs((current) => ({ ...current, school: event.target.value }))} placeholder="الاسم أو الرقم الوزاري أو الحي" className="rounded-lg border border-slate-300 bg-white px-3 py-2" />
+          <input type="search" value={textInputs.school} onChange={(event) => setTextInputs((current) => ({ ...current, school: event.target.value }))} placeholder="الاسم أو الرقم الوزاري أو الحي" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
         </label>
-        <label className="grid gap-1 text-sm font-semibold sm:col-span-2 lg:col-span-3">
+        <label className="grid min-w-0 gap-1 text-sm font-semibold sm:col-span-2 lg:col-span-3">
           بحث
-          <input type="search" value={textInputs.search} onChange={(event) => setTextInputs((current) => ({ ...current, search: event.target.value }))} placeholder="رقم البلاغ أو نص الوصف أو التصنيف" className="rounded-lg border border-slate-300 bg-white px-3 py-2" />
+          <input type="search" value={textInputs.search} onChange={(event) => setTextInputs((current) => ({ ...current, search: event.target.value }))} placeholder="رقم البلاغ أو نص الوصف أو التصنيف" className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
         </label>
         <div className="flex items-end">
           <button type="button" onClick={resetFilters} disabled={!hasFilters && !textInputs.school && !textInputs.search} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold disabled:opacity-40">

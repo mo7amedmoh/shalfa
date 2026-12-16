@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, ChevronUp, FileSpreadsheet } from 'lucide-react';
+import { ChevronDown, ChevronUp, FileSpreadsheet, Trash2 } from 'lucide-react';
 import { z } from 'zod';
 import { useDisplayFormat } from '../../app/useDisplayFormat';
 import { TablePagination } from '../../components/TablePagination';
@@ -15,6 +15,7 @@ import {
   normalizeTicketBrowserColumnSettings,
   normalizeTicketBrowserDisplayColumnSettings,
   ticketBrowserCellText,
+  TICKET_BROWSER_COLUMNS,
   TICKET_BROWSER_COMPLIANCE_LABELS,
   TICKET_BROWSER_STATUS_LABELS,
   type ColumnSetting,
@@ -32,6 +33,7 @@ import { exportBrandedXlsx } from '../../lib/brandedXlsx';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { loadCurrentSchoolSupervisors } from '../../lib/schoolSupervisors';
 import { fetchAllPages, supabase } from '../../lib/supabase';
+import { TicketDeleteDialog } from './TicketDeleteDialog';
 
 const PAGE_SIZE = 25;
 const EXPORT_COLUMN_STORAGE_KEY = 'shalfa:ticket-database:columns:v1';
@@ -214,7 +216,15 @@ function todayStamp(): string {
   return [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-');
 }
 
-export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTicketInput[] }) {
+export function TicketDatabaseBrowser({
+  tickets,
+  canDelete = false,
+  onDeleted,
+}: {
+  tickets: readonly StoredTicketInput[];
+  canDelete?: boolean;
+  onDeleted?: () => Promise<void>;
+}) {
   const { formatDateTime, formatNumber } = useDisplayFormat();
   const [filters, setFilters] = useState<TicketBrowserFilters>(DEFAULT_TICKET_BROWSER_FILTERS);
   const [textInputs, setTextInputs] = useState({ school: '', search: '' });
@@ -228,6 +238,10 @@ export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTic
   const [openMenu, setOpenMenu] = useState<'display' | 'export' | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePending, setDeletePending] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const referencesQuery = useQuery({
     queryKey: ['ticket-database-browser-references'],
@@ -279,6 +293,10 @@ export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTic
   const pageRows = filteredRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const breachedCount = filteredRows.filter(({ compliance }) => compliance === 'breached').length;
   const textFormat = { dateTime: formatDateTime, number: (value: number) => formatNumber(value) };
+  const existingIds = useMemo(() => new Set(tickets.map(({ id }) => id)), [tickets]);
+  const selectedRows = rows.filter(({ ticket }) => selectedIds.has(ticket.id) && existingIds.has(ticket.id));
+  const allPageSelected = pageRows.length > 0 && pageRows.every(({ ticket }) => selectedIds.has(ticket.id));
+  const allFilteredSelected = filteredRows.length > 0 && filteredRows.every(({ ticket }) => selectedIds.has(ticket.id));
   const hasFilters = JSON.stringify(filters) !== JSON.stringify(DEFAULT_TICKET_BROWSER_FILTERS);
 
   function updateFilter<K extends keyof TicketBrowserFilters>(key: K, value: TicketBrowserFilters[K]) {
@@ -309,6 +327,48 @@ export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTic
       setExportMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
     } finally {
       setExporting(false);
+    }
+  }
+
+  function toggleSelection(ids: readonly string[], checked: boolean) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      for (const id of ids) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  async function deleteSelected(reason: string) {
+    const client = supabase;
+    if (!client || deletePending || !selectedRows.length) return;
+    setDeletePending(true);
+    setDeleteError('');
+    try {
+      await exportBrandedXlsx(`نسخة-احتياطية-بلاغات-محذوفة-${todayStamp()}.xlsx`, [{
+        name: 'البلاغات المحذوفة',
+        title: 'نسخة احتياطية قبل حذف البلاغات',
+        columns: [...TICKET_BROWSER_COLUMNS, 'المعرّف الداخلي'],
+        rows: selectedRows.map((row) => [
+          ...TICKET_BROWSER_COLUMNS.map((column) => ticketBrowserCellText(row, column, textFormat) || '—'),
+          row.ticket.id,
+        ]),
+      }]);
+      const { data, error } = await client.rpc('delete_tickets', {
+        p_ticket_ids: selectedRows.map(({ ticket }) => ticket.id),
+        p_reason: reason,
+      });
+      if (error) throw new Error(error.message);
+      setDeleteOpen(false);
+      setSelectedIds(new Set());
+      setExportMessage({ tone: 'ok', text: `تم حذف ${formatNumber(Number(data ?? selectedRows.length))} بلاغ، ونُزّلت نسخة احتياطية منها.` });
+      await onDeleted?.();
+    } catch (reasonError) {
+      setDeleteError(reasonError instanceof Error ? reasonError.message : String(reasonError));
+    } finally {
+      setDeletePending(false);
     }
   }
 
@@ -527,13 +587,56 @@ export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTic
             النتائج: <strong className="text-slate-900">{formatNumber(filteredRows.length)}</strong> بلاغ
             {' · '}المخترق: <strong className="text-rose-700">{formatNumber(breachedCount)}</strong>
           </p>
+          {canDelete && selectedRows.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3">
+              <p className="text-sm font-semibold text-rose-950">
+                المحدد: {formatNumber(selectedRows.length)} بلاغ
+                {!allFilteredSelected && (
+                  <button
+                    type="button"
+                    onClick={() => toggleSelection(filteredRows.map(({ ticket }) => ticket.id), true)}
+                    className="ms-3 text-sm font-semibold text-[#21366a] underline"
+                  >
+                    تحديد كل النتائج ({formatNumber(filteredRows.length)})
+                  </button>
+                )}
+                <button type="button" onClick={() => setSelectedIds(new Set())} className="ms-3 text-sm font-semibold text-slate-600 underline">
+                  إلغاء التحديد
+                </button>
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteError('');
+                  setDeleteOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-lg bg-rose-700 px-4 py-2 text-sm font-bold text-white hover:bg-rose-800"
+              >
+                <Trash2 size={16} aria-hidden="true" />
+                حذف المحدد
+              </button>
+            </div>
+          )}
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-            <table className="ticket-table w-full table-fixed text-sm" style={{ minWidth: `${tableMinWidth}px` }}>
+            <table className="ticket-table w-full table-fixed text-sm" style={{ minWidth: `${tableMinWidth + (canDelete ? 48 : 0)}px` }}>
               <colgroup>
+                {canDelete && <col style={{ width: '48px' }} />}
                 {visibleColumns.map((column) => <col key={column} style={{ width: `${DISPLAY_COLUMN_WIDTHS[column]}px` }} />)}
               </colgroup>
               <thead className="bg-[#21366a] text-white">
                 <tr>
+                  {canDelete && (
+                    <th scope="col" className="px-2 py-3 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allPageSelected}
+                        disabled={!pageRows.length}
+                        aria-label="تحديد كل بلاغات الصفحة"
+                        onChange={(event) => toggleSelection(pageRows.map(({ ticket }) => ticket.id), event.target.checked)}
+                        className="h-4 w-4 accent-rose-400"
+                      />
+                    </th>
+                  )}
                   {visibleColumns.map((column) => (
                     <th key={column} scope="col" className="whitespace-nowrap px-3 py-3 text-right font-semibold">{column}</th>
                   ))}
@@ -541,7 +644,18 @@ export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTic
               </thead>
               <tbody>
                 {pageRows.map((row) => (
-                  <tr key={row.ticket.id} className="border-t border-slate-100 align-top hover:bg-slate-50">
+                  <tr key={row.ticket.id} className={`border-t border-slate-100 align-top hover:bg-slate-50 ${selectedIds.has(row.ticket.id) ? 'bg-rose-50/60' : ''}`}>
+                    {canDelete && (
+                      <td className="px-2 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(row.ticket.id)}
+                          aria-label={`تحديد البلاغ ${row.ticket.case_id}`}
+                          onChange={(event) => toggleSelection([row.ticket.id], event.target.checked)}
+                          className="h-4 w-4 accent-rose-600"
+                        />
+                      </td>
+                    )}
                     {visibleColumns.map((column) => (
                       <td key={column} className={`px-3 py-3 ${NOWRAP_DISPLAY_COLUMNS.has(column) ? 'whitespace-nowrap' : 'break-words whitespace-normal'}`}>
                         {renderCell(row, column)}
@@ -550,7 +664,7 @@ export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTic
                   </tr>
                 ))}
                 {!pageRows.length && (
-                  <tr><td colSpan={visibleColumns.length} className="px-4 py-10 text-center text-slate-500">لا توجد بلاغات مطابقة للفلاتر.</td></tr>
+                  <tr><td colSpan={visibleColumns.length + (canDelete ? 1 : 0)} className="px-4 py-10 text-center text-slate-500">لا توجد بلاغات مطابقة للفلاتر.</td></tr>
                 )}
               </tbody>
             </table>
@@ -565,6 +679,16 @@ export function TicketDatabaseBrowser({ tickets }: { tickets: readonly StoredTic
             formatNumber={(value) => formatNumber(value)}
           />
         </>
+      )}
+      {deleteOpen && (
+        <TicketDeleteDialog
+          count={selectedRows.length}
+          pending={deletePending}
+          error={deleteError}
+          formatNumber={(value) => formatNumber(value)}
+          onClose={() => setDeleteOpen(false)}
+          onSubmit={(reason) => void deleteSelected(reason)}
+        />
       )}
     </section>
   );

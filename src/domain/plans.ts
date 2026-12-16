@@ -133,6 +133,38 @@ export function matchesPlanSchoolSearch(
   return rowNumber.includes(normalizedNumber);
 }
 
+const ARABIC_WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+export interface PlanDayOption {
+  date: string;
+  weekday: string;
+  count: number;
+}
+
+/** Distinct planned days of a plan (YYYY-MM-DD) with their Arabic weekday and row count, in date order. */
+export function planDayOptions(plannedDates: readonly (string | null | undefined)[]): PlanDayOption[] {
+  const counts = new Map<string, number>();
+  for (const value of plannedDates) {
+    const date = value?.slice(0, 10) ?? '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    counts.set(date, (counts.get(date) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([date, count]) => ({
+      date,
+      weekday: ARABIC_WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()],
+      count,
+    }));
+}
+
+/** 'all' keeps every row; 'none' keeps rows without a planned date; otherwise the planned day must match. */
+export function matchesPlanDay(plannedDate: string | null | undefined, day: string): boolean {
+  if (day === 'all') return true;
+  const date = plannedDate?.slice(0, 10) ?? '';
+  return day === 'none' ? !date : date === day;
+}
+
 export function matchesPlanCompletionFilters(
   row: PlanCompletionState,
   visitFilter: PlanCompletionFilter,

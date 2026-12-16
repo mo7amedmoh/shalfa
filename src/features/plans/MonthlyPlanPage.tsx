@@ -12,6 +12,8 @@ import {
   monthlySupervisorName,
   isPlanRowOverdue,
   matchesPlanCompletionFilters,
+  matchesPlanDay,
+  planDayOptions,
   matchesPlanSchoolSearch,
   type PlanCompletionFilter,
 } from '../../domain/plans';
@@ -206,6 +208,7 @@ export function MonthlyPlanPage({ planType, profile }: { planType: PlanType; pro
   const [visitFilter, setVisitFilter] = useState<PlanCompletionFilter>('all');
   const [reportFilter, setReportFilter] = useState<PlanCompletionFilter>('all');
   const [schoolSearch, setSchoolSearch] = useState('');
+  const [dayFilter, setDayFilter] = useState('all');
   const [exportingPlan, setExportingPlan] = useState(false);
   const [message, setMessage] = useState('');
   const [editingRowId, setEditingRowId] = useState('');
@@ -578,9 +581,14 @@ export function MonthlyPlanPage({ planType, profile }: { planType: PlanType; pro
       schoolName: row.school?.school_name ?? null,
       ministryNumber: row.school?.ministry_number ?? null,
       ministryKey: row.school?.ministry_key ?? null,
-    }, schoolSearch)),
-    [rows.data, visitFilter, reportFilter, schoolSearch],
+    }, schoolSearch) && matchesPlanDay(row.planned_date, dayFilter)),
+    [rows.data, visitFilter, reportFilter, schoolSearch, dayFilter],
   );
+  useEffect(() => {
+    setDayFilter('all');
+  }, [activePlanId]);
+  const dayOptions = useMemo(() => planDayOptions((rows.data ?? []).map((row) => row.planned_date)), [rows.data]);
+  const hasRowsWithoutDay = (rows.data ?? []).some((row) => !row.planned_date);
   const monthEnd = month && /^\d{4}-\d{2}$/.test(month)
     ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10)
     : '';
@@ -769,6 +777,15 @@ export function MonthlyPlanPage({ planType, profile }: { planType: PlanType; pro
               aria-label="البحث باسم المدرسة أو الرقم الوزاري"
               className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2"
             />
+          </label>
+          <label className="grid gap-1 text-sm font-semibold">اليوم
+            <select value={dayFilter} onChange={(event) => setDayFilter(event.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="all">كل الأيام</option>
+              {dayOptions.map(({ date, weekday, count }) => (
+                <option key={date} value={date}>{weekday} {formatDate(date)} ({formatNumber(count)})</option>
+              ))}
+              {hasRowsWithoutDay && <option value="none">بدون موعد مخطط</option>}
+            </select>
           </label>
           <label className="grid gap-1 text-sm font-semibold">حالة الزيارة
             <select value={visitFilter} onChange={(event) => setVisitFilter(event.target.value as PlanCompletionFilter)} className="rounded-lg border border-slate-300 bg-white px-3 py-2">

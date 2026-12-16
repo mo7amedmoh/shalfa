@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  matchesPlanDay,
+  planDayOptions,
   cleaningSupervisorName,
   cleaningSupervisorUpdates,
   monthlySupervisorName,
@@ -141,5 +143,22 @@ describe('monthly plan date distribution', () => {
     expect(isPlanRowOverdue({ plannedDate: '2026-11-06', visitedAt: null, reportCompletedAt: null }, '2026-11-07')).toBe(true);
     expect(isPlanRowOverdue({ plannedDate: '2026-11-06', visitedAt: '2026-11-06', reportCompletedAt: '2026-11-06' }, '2026-11-07')).toBe(false);
     expect(isPlanRowOverdue({ plannedDate: '2026-11-07', visitedAt: null, reportCompletedAt: null }, '2026-11-07')).toBe(false);
+  });
+});
+
+describe('monthly plan day filter', () => {
+  it('lists planned days in order with weekday and count', () => {
+    expect(planDayOptions(['2026-12-07', '2026-12-06', '2026-12-07', null, ''])).toEqual([
+      { date: '2026-12-06', weekday: 'الأحد', count: 1 },
+      { date: '2026-12-07', weekday: 'الاثنين', count: 2 },
+    ]);
+  });
+
+  it('matches rows by planned day', () => {
+    expect(matchesPlanDay('2026-12-07', 'all')).toBe(true);
+    expect(matchesPlanDay('2026-12-07', '2026-12-07')).toBe(true);
+    expect(matchesPlanDay('2026-12-08', '2026-12-07')).toBe(false);
+    expect(matchesPlanDay(null, 'none')).toBe(true);
+    expect(matchesPlanDay('2026-12-07', 'none')).toBe(false);
   });
 });

@@ -285,7 +285,7 @@ export function TicketDatabasePage() {
     <div className="space-y-5">
       <header>
         <h1 className="text-2xl font-bold text-slate-900">قاعدة بيانات البلاغات</h1>
-        <p className="mt-1 text-sm text-slate-600">عرض البلاغات المخزنة وتصفيتها وتصديرها، ومراجعة ملفات البلاغات قبل الاستيراد.</p>
+        <p className="mt-1 text-sm text-slate-600">إضافة البلاغات من ملفات Excel، وعرض البلاغات المخزنة وتصفيتها وتصديرها وحذفها.</p>
       </header>
 
       {manualResolutionError && !manualResolutionTicket && (
@@ -294,89 +294,11 @@ export function TicketDatabasePage() {
         </p>
       )}
 
-      {databaseStats && (
-        <>
-          <section aria-label="إحصائيات قاعدة البلاغات" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {[
-              { label: 'إجمالي البلاغات', value: formatNumber(databaseStats.total) },
-              { label: 'البلاغات المفتوحة', value: formatNumber(databaseStats.open) },
-              { label: 'آخر رفع', value: formatPreviewDate(databaseStats.lastUploadAt, formatDateTime) },
-              { label: 'أقدم تاريخ إنشاء', value: formatPreviewDate(databaseStats.oldestCreatedAt, formatDateTime) },
-              { label: 'أحدث تاريخ إنشاء', value: formatPreviewDate(databaseStats.newestCreatedAt, formatDateTime) },
-            ].map(({ label, value }) => (
-              <article key={label} className="card p-4">
-                <p className="text-sm text-slate-600">{label}</p>
-                <p className="mt-1 text-lg font-semibold text-slate-900">{value}</p>
-              </article>
-            ))}
-          </section>
-          {canManageTicketSettings && (
-            <section className="card overflow-hidden">
-              <h2 className="p-4 font-semibold text-slate-900">
-                البلاغات المستثناة كحُلّت فعليًا
-                <span className="ms-2 text-sm font-normal text-slate-500">({formatNumber(manuallyResolvedTickets.length)})</span>
-              </h2>
-              {manuallyResolvedTickets.length ? (
-                <div className="overflow-x-auto border-t border-slate-100">
-                  <table className="min-w-full text-start text-sm">
-                    <thead className="bg-slate-50 text-slate-600">
-                      <tr>
-                        <th className="p-3">رقم البلاغ</th>
-                        <th className="p-3">سبب الاستثناء</th>
-                        <th className="p-3">وقت الاستثناء</th>
-                        <th className="p-3">الإجراء</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {manuallyResolvedTickets.map((ticket) => (
-                        <tr key={ticket.id} className="border-t border-slate-100">
-                          <td className="p-3" dir="ltr">{ticket.case_id}</td>
-                          <td className="max-w-xl whitespace-pre-wrap p-3">{ticket.manual_resolved_reason}</td>
-                          <td className="whitespace-nowrap p-3">
-                            {ticket.manual_resolved_at ? formatDateTime(ticket.manual_resolved_at) : '—'}
-                          </td>
-                          <td className="p-3">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setManualResolutionError('');
-                                setManualResolutionTicket({ id: ticket.id, caseId: ticket.case_id });
-                              }}
-                              className="rounded border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
-                            >
-                              إلغاء الاستثناء
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="border-t border-slate-100 px-4 py-3 text-sm text-slate-500">لا توجد بلاغات مستثناة حاليًا.</p>
-              )}
-            </section>
-          )}
-          {databaseStats.unknownStatuses.length > 0 && (
-            <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-              ظهرت حالات بلاغات جديدة غير معروفة؛ ستُعامل كمفتوحة حتى تُراجع.
-            </p>
-          )}
-          <section className="grid gap-4 lg:grid-cols-3">
-            <ValueCountTable title="حالات غير معروفة في القاعدة (تُحتسب مفتوحة)" headers={['الحالة', 'العدد']} rows={databaseStats.unknownStatuses.map(({ value, count }) => [value, formatNumber(count)])} />
-            <ValueCountTable title="أولويات غير معرّفة في القاعدة" headers={['الأولوية', 'العدد']} rows={databaseStats.unknownPriorities.map(({ value, count }) => [value, formatNumber(count)])} />
-            <ValueCountTable title="طبقات غير معرّفة في القاعدة" headers={['الطبقة', 'القيمة', 'العدد']} rows={databaseStats.unknownLayers.map(({ value, kind, count }) => [kind === 'layer2' ? 'الطبقة 2' : 'الطبقة 3', value, formatNumber(count)])} />
-          </section>
-        </>
-      )}
-
-      {referencesQuery.data && <TicketDatabaseBrowser tickets={referencesQuery.data.tickets} />}
-
       <section className="card space-y-4 p-5">
         <div className="flex items-start gap-3">
           <FileSpreadsheet className="mt-1 h-5 w-5 shrink-0 text-brand-700" aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <h2 className="font-semibold text-slate-900">معاينة ملفات البلاغات</h2>
+            <h2 className="font-semibold text-slate-900">إضافة البلاغات</h2>
             <p className="mt-1 text-sm text-slate-600">يمكن اختيار أكثر من ملف Excel أو CSV، بحد أقصى 10MB لكل ملف.</p>
           </div>
           {canImport && (
@@ -516,6 +438,93 @@ export function TicketDatabasePage() {
           </section>
         </>
       )}
+      {databaseStats && (
+        <>
+          <section aria-label="إحصائيات قاعدة البلاغات" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {[
+              { label: 'إجمالي البلاغات', value: formatNumber(databaseStats.total) },
+              { label: 'البلاغات المفتوحة', value: formatNumber(databaseStats.open) },
+              { label: 'آخر رفع', value: formatPreviewDate(databaseStats.lastUploadAt, formatDateTime) },
+              { label: 'أقدم تاريخ إنشاء', value: formatPreviewDate(databaseStats.oldestCreatedAt, formatDateTime) },
+              { label: 'أحدث تاريخ إنشاء', value: formatPreviewDate(databaseStats.newestCreatedAt, formatDateTime) },
+            ].map(({ label, value }) => (
+              <article key={label} className="card p-4">
+                <p className="text-sm text-slate-600">{label}</p>
+                <p className="mt-1 text-lg font-semibold text-slate-900">{value}</p>
+              </article>
+            ))}
+          </section>
+          {canManageTicketSettings && (
+            <section className="card overflow-hidden">
+              <h2 className="p-4 font-semibold text-slate-900">
+                البلاغات المستثناة كحُلّت فعليًا
+                <span className="ms-2 text-sm font-normal text-slate-500">({formatNumber(manuallyResolvedTickets.length)})</span>
+              </h2>
+              {manuallyResolvedTickets.length ? (
+                <div className="overflow-x-auto border-t border-slate-100">
+                  <table className="min-w-full text-start text-sm">
+                    <thead className="bg-slate-50 text-slate-600">
+                      <tr>
+                        <th className="p-3">رقم البلاغ</th>
+                        <th className="p-3">سبب الاستثناء</th>
+                        <th className="p-3">وقت الاستثناء</th>
+                        <th className="p-3">الإجراء</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {manuallyResolvedTickets.map((ticket) => (
+                        <tr key={ticket.id} className="border-t border-slate-100">
+                          <td className="p-3" dir="ltr">{ticket.case_id}</td>
+                          <td className="max-w-xl whitespace-pre-wrap p-3">{ticket.manual_resolved_reason}</td>
+                          <td className="whitespace-nowrap p-3">
+                            {ticket.manual_resolved_at ? formatDateTime(ticket.manual_resolved_at) : '—'}
+                          </td>
+                          <td className="p-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setManualResolutionError('');
+                                setManualResolutionTicket({ id: ticket.id, caseId: ticket.case_id });
+                              }}
+                              className="rounded border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                            >
+                              إلغاء الاستثناء
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="border-t border-slate-100 px-4 py-3 text-sm text-slate-500">لا توجد بلاغات مستثناة حاليًا.</p>
+              )}
+            </section>
+          )}
+          {databaseStats.unknownStatuses.length > 0 && (
+            <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+              ظهرت حالات بلاغات جديدة غير معروفة؛ ستُعامل كمفتوحة حتى تُراجع.
+            </p>
+          )}
+          <section className="grid gap-4 lg:grid-cols-3">
+            <ValueCountTable title="حالات غير معروفة في القاعدة (تُحتسب مفتوحة)" headers={['الحالة', 'العدد']} rows={databaseStats.unknownStatuses.map(({ value, count }) => [value, formatNumber(count)])} />
+            <ValueCountTable title="أولويات غير معرّفة في القاعدة" headers={['الأولوية', 'العدد']} rows={databaseStats.unknownPriorities.map(({ value, count }) => [value, formatNumber(count)])} />
+            <ValueCountTable title="طبقات غير معرّفة في القاعدة" headers={['الطبقة', 'القيمة', 'العدد']} rows={databaseStats.unknownLayers.map(({ value, kind, count }) => [kind === 'layer2' ? 'الطبقة 2' : 'الطبقة 3', value, formatNumber(count)])} />
+          </section>
+        </>
+      )}
+
+      {referencesQuery.data && (
+        <TicketDatabaseBrowser
+          tickets={referencesQuery.data.tickets}
+          canDelete={canManageTicketSettings}
+          onDeleted={async () => {
+            const refreshed = await refreshTicketViews();
+            if (refreshed.error) throw new Error(`تم الحذف، لكن تعذر تحديث بيانات الصفحة: ${refreshed.error.message}`);
+          }}
+        />
+      )}
+
       {manualResolutionTicket && (
         <TicketManualResolutionDialog
           caseId={manualResolutionTicket.caseId}

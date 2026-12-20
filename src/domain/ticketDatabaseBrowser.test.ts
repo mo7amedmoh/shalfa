@@ -105,6 +105,22 @@ describe('filterTicketBrowserRows', () => {
   });
 });
 
+describe('direct fines', () => {
+  it('flags and filters early-morning cleaning tickets', () => {
+    const rows = buildTicketBrowserRows([
+      ticket({ case_id: 'fine', layer3_key: 'نظافة', created_at: '2026-10-05T04:00:00Z' }),
+      ticket({ case_id: 'late', layer3_key: 'نظافة', created_at: '2026-10-05T09:00:00Z' }),
+      ticket({ case_id: 'plumbing', created_at: '2026-10-05T04:00:00Z' }),
+    ], {
+      ...references,
+      categories: [...references.categories, { id: 'c-clean', key: 'كفاءة خطة النظافة', responsibility: 'cleaning' }],
+      layerMappings: [...references.layerMappings, { kind: 'layer3', raw_key: 'نظافة', display_text: 'نظافة', category_id: 'c-clean', override_category_id: null, responsibility_override: null }],
+    }, now);
+    const fines = filterTicketBrowserRows(rows, { ...DEFAULT_TICKET_BROWSER_FILTERS, directFineOnly: true });
+    expect(fines.map(({ ticket: item }) => item.case_id)).toEqual(['fine']);
+  });
+});
+
 describe('column settings', () => {
   it('keeps the ticket id visible and restores missing columns', () => {
     const settings = normalizeTicketBrowserColumnSettings([

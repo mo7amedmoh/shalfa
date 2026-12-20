@@ -29,6 +29,7 @@ import {
   type TicketBrowserStatus,
 } from '../../domain/ticketDatabaseBrowser';
 import { normalizeTicketText } from '../../domain/ticketAnalysis';
+import { DIRECT_FINE_HINT, DIRECT_FINE_LABEL } from '../../domain/ticketDirectFine';
 import { exportBrandedXlsx } from '../../lib/brandedXlsx';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { loadCurrentSchoolSupervisors } from '../../lib/schoolSupervisors';
@@ -272,6 +273,10 @@ export function TicketDatabaseBrowser({
     [tickets, references],
   );
   const filteredRows = useMemo(() => filterTicketBrowserRows(rows, filters), [rows, filters]);
+  const directFineCount = useMemo(
+    () => filterTicketBrowserRows(rows, { ...filters, directFineOnly: true }).length,
+    [rows, filters],
+  );
   const responsibleOptions = useMemo(
     () => [...new Set(rows.map(({ responsible }) => responsible))].sort((left, right) => left.localeCompare(right, 'ar')),
     [rows],
@@ -380,6 +385,11 @@ export function TicketDatabaseBrowser({
           <div className="grid justify-items-start gap-1">
             <span dir="ltr" className="font-semibold">{ticket.case_id}</span>
             <span className="text-xs text-slate-500">{formatDateTime(ticket.created_at)}</span>
+            {row.directFine && (
+              <span title={DIRECT_FINE_HINT} className="inline-flex rounded-full bg-rose-700 px-2.5 py-1 text-xs font-bold text-white">
+                {DIRECT_FINE_LABEL}
+              </span>
+            )}
           </div>
         );
       case 'التصنيف والوصف':
@@ -583,6 +593,17 @@ export function TicketDatabaseBrowser({
 
       {references && (
         <>
+          <button
+            type="button"
+            aria-pressed={filters.directFineOnly}
+            title={DIRECT_FINE_HINT}
+            onClick={() => updateFilter('directFineOnly', !filters.directFineOnly)}
+            className={`rounded-full border px-4 py-2 text-sm font-bold ${filters.directFineOnly
+              ? 'border-rose-700 bg-rose-700 text-white'
+              : 'border-rose-300 bg-white text-rose-800 hover:bg-rose-50'}`}
+          >
+            الغرامات المباشرة ({formatNumber(directFineCount)})
+          </button>
           <p className="text-sm text-slate-600">
             النتائج: <strong className="text-slate-900">{formatNumber(filteredRows.length)}</strong> بلاغ
             {' · '}المخترق: <strong className="text-rose-700">{formatNumber(breachedCount)}</strong>

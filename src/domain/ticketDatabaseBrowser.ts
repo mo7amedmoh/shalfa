@@ -1,5 +1,6 @@
 import type { CurrentSchoolSupervisors } from './schoolSupervisors';
 import { normalizeTicketText } from './ticketAnalysis';
+import { isDirectFineTicket } from './ticketDirectFine';
 import { ticketStatusGroup } from './ticketImport';
 import {
   resolveTicketLayerCategory,
@@ -32,6 +33,7 @@ export const TICKET_BROWSER_COLUMNS = [
   'حالة المنصة',
   'حالة SLM',
   'سبب الاستثناء',
+  'غرامة مباشرة',
 ] as const;
 
 export type TicketBrowserColumn = (typeof TICKET_BROWSER_COLUMNS)[number];
@@ -67,6 +69,7 @@ const DEFAULT_EXPORT_VISIBLE = new Set<TicketBrowserColumn>([
   'الوصف',
   'المدرسة',
   'المسؤول',
+  'غرامة مباشرة',
 ]);
 const DEFAULT_DISPLAY_VISIBLE = new Set<TicketBrowserDisplayColumn>(
   TICKET_BROWSER_DISPLAY_COLUMNS.filter((label) => label !== 'حالة SLM'),
@@ -192,6 +195,7 @@ export interface TicketBrowserRow {
   responsible: string;
   responsibleRole: string;
   resolutionHours: number | null;
+  directFine: boolean;
 }
 
 const BREACHED_SLM = normalizeTicketText('تم اختراقه');
@@ -308,6 +312,7 @@ export function buildTicketBrowserRows(
       responsible,
       responsibleRole,
       resolutionHours,
+      directFine: isDirectFineTicket({ ...ticket, category_key: categoryKey }),
     };
   });
 }
@@ -322,6 +327,7 @@ export interface TicketBrowserFilters {
   responsible: string;
   school: string;
   search: string;
+  directFineOnly: boolean;
 }
 
 export const DEFAULT_TICKET_BROWSER_FILTERS: TicketBrowserFilters = {
@@ -334,6 +340,7 @@ export const DEFAULT_TICKET_BROWSER_FILTERS: TicketBrowserFilters = {
   responsible: 'all',
   school: '',
   search: '',
+  directFineOnly: false,
 };
 
 function searchText(value: string): string {
@@ -353,6 +360,7 @@ export function filterTicketBrowserRows(
   const school = searchText(filters.school);
   const search = searchText(filters.search);
   return rows.filter((row) => {
+    if (filters.directFineOnly && !row.directFine) return false;
     const created = riyadhDate(row.ticket.created_at);
     if (filters.fromDate && created < filters.fromDate) return false;
     if (filters.toDate && created > filters.toDate) return false;
@@ -395,5 +403,6 @@ export function ticketBrowserCellText(
     case 'حالة المنصة': return row.ticket.status_raw;
     case 'حالة SLM': return row.ticket.slm_raw;
     case 'سبب الاستثناء': return row.ticket.manual_resolved_reason ?? '';
+    case 'غرامة مباشرة': return row.directFine ? 'نعم' : 'لا';
   }
 }

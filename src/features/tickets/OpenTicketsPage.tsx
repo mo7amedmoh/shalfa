@@ -11,6 +11,7 @@ import {
   createTicketSchoolSearchMatcher,
   normalizeTicketText,
 } from '../../domain/ticketAnalysis';
+import { DIRECT_FINE_HINT, DIRECT_FINE_LABEL, isDirectFineTicket } from '../../domain/ticketDirectFine';
 import { isOpenTicketStatus } from '../../domain/ticketImport';
 import { ticketDatabaseRowSchema, ticketCategoryRowSchema } from '../../domain/ticketDatabaseSchema';
 import { TICKET_RESPONSIBLE_LABELS } from '../../domain/ticketResponsibility';
@@ -895,11 +896,20 @@ export function OpenTicketsPage() {
                   ));
                   const school = references?.schools.find((item) => item.id === ticket.school_id);
                   const classification = ticketLayerDisplayText(ticket, references?.layerMappings ?? []);
+                  const directFine = references ? isDirectFineTicket({
+                    ...ticket,
+                    category_key: resolveTicketLayerCategory(ticket, references.layerMappings, references.categories).categoryKey,
+                  }) : false;
                   const cells: Record<OpenTicketColumn, React.ReactNode> = {
                     'البلاغ': (
                       <div className="grid justify-items-start gap-1">
                         <span dir="ltr" className="font-semibold">{ticket.case_id}</span>
                         <span className="text-xs text-slate-500">{formatDateTime(ticket.created_at)}</span>
+                        {directFine && (
+                          <span title={DIRECT_FINE_HINT} className="inline-flex rounded-full bg-rose-700 px-2.5 py-1 text-xs font-bold text-white">
+                            {DIRECT_FINE_LABEL}
+                          </span>
+                        )}
                         {canManageTicketSettings && (
                           <button
                             type="button"

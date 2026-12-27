@@ -43,6 +43,7 @@ describe('sidebar navigation', () => {
         { label: 'البلاغات المفتوحة', path: '/tickets/open', permission: 'tickets.view' },
         { label: 'تحليل البلاغات', path: '/tickets/analysis', permission: 'tickets.view' },
         { label: 'تحليل المهام', path: '/tickets/tasks', permission: 'tickets.view' },
+        { label: 'متابعة التقييمات', path: '/tickets/ratings', permission: 'tickets.view' },
         { label: 'قاعدة بيانات البلاغات', path: '/tickets/database', permission: 'tickets.view' },
       ]);
     expect(withoutView.some((entry) => entry.label === 'متابعة البلاغات')).toBe(false);

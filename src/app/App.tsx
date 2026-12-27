@@ -142,6 +142,9 @@ const TicketPeriodAnalysisPage = lazy(() =>
 const TicketTaskAnalysisPage = lazy(() =>
   import('../features/tickets/TicketPeriodAnalysisPage').then((module) => ({ default: module.TicketTaskAnalysisPage })),
 );
+const TicketRatingsPage = lazy(() =>
+  import('../features/tickets/TicketRatingsPage').then((module) => ({ default: module.TicketRatingsPage })),
+);
 const OpenTicketsPage = lazy(() =>
   import('../features/tickets/OpenTicketsPage').then((module) => ({ default: module.OpenTicketsPage })),
 );
@@ -451,6 +454,7 @@ function AppShell({
               <Route path="/tickets/open" element={<RequirePermission permission="tickets.view"><OpenTicketsPage /></RequirePermission>} />
               <Route path="/tickets/analysis" element={<RequirePermission permission="tickets.view"><TicketPeriodAnalysisPage /></RequirePermission>} />
               <Route path="/tickets/tasks" element={<RequirePermission permission="tickets.view"><TicketTaskAnalysisPage /></RequirePermission>} />
+              <Route path="/tickets/ratings" element={<RequirePermission permission="tickets.view"><TicketRatingsPage /></RequirePermission>} />
               <Route path="/tickets/database" element={<RequirePermission permission="tickets.view"><TicketDatabasePage /></RequirePermission>} />
               <Route path="/tools/reports" element={<RequirePermission permission="reports.tools"><ReportToolsPage /></RequirePermission>} />
               <Route path="/tools/reports/:toolId" element={<RequirePermission permission="reports.tools"><ReportGeneratorPage /></RequirePermission>} />

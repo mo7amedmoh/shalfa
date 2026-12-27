@@ -25,6 +25,9 @@ import { loadOpenTicketAlert } from '../features/tickets/openTicketAlert';
 const SchoolsPage = lazy(() =>
   import('../features/schools/SchoolsPage').then((module) => ({ default: module.SchoolsPage })),
 );
+const FireSafetyPage = lazy(() =>
+  import('../features/safety/FireSafetyPage').then((module) => ({ default: module.FireSafetyPage })),
+);
 const InventoryPage = lazy(() =>
   import('../features/inventory/InventoryPage').then((module) => ({ default: module.InventoryPage })),
 );
@@ -431,6 +434,7 @@ function AppShell({
               <Route path="/inventory/issue" element={<RequirePermission permission="inventory.issue"><InventoryIssuePage /></RequirePermission>} />
               <Route path="/inventory/order/:requestId" element={<RequirePermission permission="inventory.export_order"><InventoryOrderPage /></RequirePermission>} />
               <Route path="/schools" element={<RequirePermission permission="schools.view"><SchoolsPage profile={profile} /></RequirePermission>} />
+              <Route path="/fire-safety" element={<RequirePermission permission="schools.view"><FireSafetyPage profile={profile} /></RequirePermission>} />
               <Route path="/plans/report" element={<RequirePermission permission="plans.view"><MonthlyReportPage /></RequirePermission>} />
               <Route path="/plans/:type" element={<RequirePermission permission="plans.view"><MonthlyPlanRoute profile={profile} /></RequirePermission>} />
               <Route path="/general-plans/:type" element={<RequirePermission permission="plans.view"><GeneralPlansPage profile={profile} /></RequirePermission>} />

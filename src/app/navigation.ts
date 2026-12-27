@@ -1,6 +1,6 @@
 import {
   BadgeCheck, Building2, CalendarDays, ClipboardCheck, FileText, Gauge,
-  LayoutDashboard, Settings2, Users, Package, Siren,
+  LayoutDashboard, Settings2, Users, Package, Siren, Flame,
 } from 'lucide-react';
 import { buildCustomMenu, type CustomPlanType } from '../domain/customPlans';
 import { getPlanSectionDisplayName, isPlanTypeSectionActive, type PlanSection } from '../domain/planSections';
@@ -57,6 +57,7 @@ export const navigation: NavigationEntry[] = [
     ],
   },
   { label: 'المباني المدرسية', path: '/schools', icon: Building2, permission: 'schools.view' },
+  { label: 'السلامة من الحريق', path: '/fire-safety', icon: Flame, permission: 'schools.view' },
   { label: 'القوى العاملة', path: '/workforce', icon: Users, permission: 'workforce.view' },
   {
     label: 'المخزون',

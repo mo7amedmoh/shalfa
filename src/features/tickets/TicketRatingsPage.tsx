@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, FileSpreadsheet, Save, Upload } from 'lucide-react';
+import { Check, Copy, FileSpreadsheet, FileText, Image as ImageIcon, Save, Upload } from 'lucide-react';
 import {
   Bar, BarChart, CartesianGrid, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
@@ -19,18 +19,14 @@ import { fetchAllPages, supabase } from '../../lib/supabase';
 import {
   loadRatingReportFile, loadRatingReports, saveRatingReport, type RatingReport as SavedReport,
 } from '../../lib/ticketRatingReports';
+import { exportReportImage, exportReportPdf } from '../../lib/reportPdf';
+import { RATED_COLOR, RATING_FILLS, SCHOOL_FORMS, SCHOOLS_COLOR, TICKET_FORMS } from './ticketRatingPresentation';
+import { TicketRatingsReport } from './TicketRatingsReport';
 import { readTicketSpreadsheetRows } from './ticketSpreadsheet';
 
-type UploadedFile = { name: string; parsed: ParsedRatingFile };
+type UploadedFile = { name: string; parsed: ParsedRatingFile; readAt?: string };
 const DRAFT_KEY = ['ticket-ratings-draft'];
 const REPORTS_KEY = ['ticket-rating-reports'];
-const TICKETS_COLOR = '#d97706';
-const SCHOOLS_COLOR = '#3a5cb0';
-const RATING_COLORS: Record<number, string> = {
-  5: 'bg-emerald-600', 4: 'bg-emerald-500', 3: 'bg-slate-400', 2: 'bg-amber-500', 1: 'bg-rose-600',
-};
-const TICKET_FORMS = { one: 'بلاغ', two: 'بلاغ', few: 'بلاغات', many: 'بلاغًا' };
-const SCHOOL_FORMS = { one: 'مدرسة', two: 'مدرسة', few: 'مدارس', many: 'مدرسة' };
 const VIEWS = [
   { key: 'never', label: 'لم تقيّم أي بلاغ', test: (school: RatingSchool) => school.rated === 0 },
   { key: 'partial', label: 'قيّمت بعض بلاغاتها', test: (school: RatingSchool) => school.rated > 0 && school.unrated > 0 },
@@ -124,7 +120,7 @@ export function TicketRatingsPage() {
     try {
       const parsed = parseRatingRows(await readTicketSpreadsheetRows(selected));
       save.reset();
-      queryClient.setQueryData<UploadedFile>(DRAFT_KEY, { name: selected.name, parsed });
+      queryClient.setQueryData<UploadedFile>(DRAFT_KEY, { name: selected.name, parsed, readAt: new Date().toISOString() });
     } catch (reason) {
       setFileError(errorText(reason));
     } finally {
@@ -220,7 +216,7 @@ export function TicketRatingsPage() {
       {analysis && !analysis.tickets.length && (
         <p className="card p-6 text-center text-sm text-slate-600">لا توجد بلاغات في {RATINGS_ZONE} داخل هذا الملف بعد استبعاد الحالات.</p>
       )}
-      {analysis && analysis.tickets.length > 0 && <RatingReport key={saved?.id ?? file?.name} analysis={analysis} />}
+      {analysis && analysis.tickets.length > 0 && <RatingReport key={saved?.id ?? file?.name} analysis={analysis} updatedAt={saved?.uploaded_at ?? draft?.readAt ?? ''} />}
       {reports.data && reports.data.length > 0 && (
         <SavedReports
           reports={reports.data}
@@ -283,9 +279,11 @@ function SavedReports({ reports, currentId, disabled, onOpen }: {
   );
 }
 
-function RatingReport({ analysis }: { analysis: RatingAnalysis }) {
-  const { formatNumber, formatDate } = useDisplayFormat();
-  const [exporting, setExporting] = useState(false);
+function RatingReport({ analysis, updatedAt }: { analysis: RatingAnalysis; updatedAt: string }) {
+  const { formatNumber, formatDate, formatDateTime } = useDisplayFormat();
+  const pdfRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLDivElement>(null);
+  const [exporting, setExporting] = useState<'pdf' | 'image' | 'excel' | null>(null);
   const [exportError, setExportError] = useState('');
   const { summary } = analysis;
   const percent = (value: number) => `${formatNumber(Math.round(value * 10) / 10)}%`;
@@ -293,47 +291,59 @@ function RatingReport({ analysis }: { analysis: RatingAnalysis }) {
   const lowTickets = analysis.tickets.filter(({ rating }) => rating !== null && rating <= LOW_RATING_MAX);
   const unknownSchools = analysis.schools.filter(({ known }) => !known);
 
-  async function exportReport() {
-    setExporting(true);
+  const fileBase = `متابعة-التقييمات-${analysis.lastDate ?? new Date().toISOString().slice(0, 10)}`;
+  const period = analysis.firstDate && analysis.lastDate
+    ? `${formatDate(analysis.firstDate)} إلى ${formatDate(analysis.lastDate)}`
+    : 'متابعة التقييمات';
+  const reportProps = { analysis, period, updatedAt: updatedAt ? formatDateTime(updatedAt) : '—', formatNumber };
+
+  async function runExport(kind: 'pdf' | 'image' | 'excel') {
+    setExporting(kind);
     setExportError('');
-    const round = (value: number | null) => (value === null ? '—' : Math.round(value * 100) / 100);
     try {
-      await exportBrandedXlsx(`متابعة-التقييمات-${analysis.lastDate ?? new Date().toISOString().slice(0, 10)}.xlsx`, [
-        {
-          name: 'المشرفون',
-          title: 'متابعة التقييمات حسب المشرف',
-          columns: ['المشرف', 'البلاغات', 'بلاغات مقيّمة', 'بلاغات غير مقيّمة', 'نسبة التقييم %', 'متوسط التقييم', 'المدارس', 'مدارس قيّمت', 'مدارس لديها بلاغات غير مقيّمة', 'مدارس لم تقيّم أي بلاغ'],
-          rows: analysis.supervisors.map((row) => [
-            row.name, row.tickets, row.rated, row.unrated, round(row.ratedPercent), round(row.average),
-            row.schools, row.schoolsWithRated, row.schoolsWithUnrated, row.schoolsNeverRated,
-          ]),
-        },
-        {
-          name: 'المدارس',
-          title: 'متابعة التقييمات حسب المدرسة',
-          columns: ['المشرف', 'الرقم الوزاري', 'المدرسة', 'الحالة', 'البلاغات', 'مقيّمة', 'غير مقيّمة', 'متوسط التقييم'],
-          rows: [...analysis.schools]
-            .sort((left, right) => left.supervisorName.localeCompare(right.supervisorName, 'ar'))
-            .map((school) => [
-              school.supervisorName, school.ministryNo, school.name, VIEWS.find(({ test }) => test(school))?.label ?? '',
-              school.tickets, school.rated, school.unrated, round(school.average),
-            ]),
-        },
-        {
-          name: 'البلاغات',
-          title: 'البلاغات وتقييماتها',
-          columns: ['رقم البلاغ', 'تاريخ الإنشاء', 'المشرف', 'الرقم الوزاري', 'المدرسة', 'التصنيف', 'الحالة', 'التقييم', 'الوصف'],
-          rows: analysis.tickets.map((ticket) => [
-            ticket.caseId, ticket.createdAt, ticket.supervisorName, ticket.ministryNo, ticket.schoolName,
-            ticket.category, ticket.status, ticket.rating ?? 'لم يقيّم', ticket.description,
-          ]),
-        },
-      ]);
+      if (kind === 'pdf') await exportReportPdf(pdfRef.current!, `${fileBase}.pdf`, [], { singleLongPage: true, latinNumerals: true });
+      else if (kind === 'image') await exportReportImage(imageRef.current!, `${fileBase}-مختصر.png`);
+      else await exportExcel();
     } catch (reason) {
       setExportError(errorText(reason));
     } finally {
-      setExporting(false);
+      setExporting(null);
     }
+  }
+
+  async function exportExcel() {
+    const round = (value: number | null) => (value === null ? '—' : Math.round(value * 100) / 100);
+    await exportBrandedXlsx(`${fileBase}.xlsx`, [
+      {
+        name: 'المشرفون',
+        title: 'متابعة التقييمات حسب المشرف',
+        columns: ['المشرف', 'البلاغات', 'بلاغات مقيّمة', 'بلاغات غير مقيّمة', 'نسبة التقييم %', 'متوسط التقييم', 'المدارس', 'مدارس قيّمت', 'مدارس لديها بلاغات غير مقيّمة', 'مدارس لم تقيّم أي بلاغ'],
+        rows: analysis.supervisors.map((row) => [
+          row.name, row.tickets, row.rated, row.unrated, round(row.ratedPercent), round(row.average),
+          row.schools, row.schoolsWithRated, row.schoolsWithUnrated, row.schoolsNeverRated,
+        ]),
+      },
+      {
+        name: 'المدارس',
+        title: 'متابعة التقييمات حسب المدرسة',
+        columns: ['المشرف', 'الرقم الوزاري', 'المدرسة', 'الحالة', 'البلاغات', 'مقيّمة', 'غير مقيّمة', 'متوسط التقييم'],
+        rows: [...analysis.schools]
+          .sort((left, right) => left.supervisorName.localeCompare(right.supervisorName, 'ar'))
+          .map((school) => [
+            school.supervisorName, school.ministryNo, school.name, VIEWS.find(({ test }) => test(school))?.label ?? '',
+            school.tickets, school.rated, school.unrated, round(school.average),
+          ]),
+      },
+      {
+        name: 'البلاغات',
+        title: 'البلاغات وتقييماتها',
+        columns: ['رقم البلاغ', 'تاريخ الإنشاء', 'المشرف', 'الرقم الوزاري', 'المدرسة', 'التصنيف', 'الحالة', 'التقييم', 'الوصف'],
+        rows: analysis.tickets.map((ticket) => [
+          ticket.caseId, ticket.createdAt, ticket.supervisorName, ticket.ministryNo, ticket.schoolName,
+          ticket.category, ticket.status, ticket.rating ?? 'لم يقيّم', ticket.description,
+        ]),
+      },
+    ]);
   }
 
   const cards = [
@@ -349,15 +359,28 @@ function RatingReport({ analysis }: { analysis: RatingAnalysis }) {
         <p className="text-sm font-semibold text-slate-700">
           {analysis.firstDate && analysis.lastDate && `بلاغات الفترة من ${formatDate(analysis.firstDate)} إلى ${formatDate(analysis.lastDate)}`}
         </p>
-        <button
-          type="button"
-          onClick={() => void exportReport()}
-          disabled={exporting}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-        >
-          <FileSpreadsheet size={16} aria-hidden="true" />
-          {exporting ? 'جارٍ التصدير…' : 'تصدير Excel'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {([
+            { kind: 'pdf', label: 'تصدير PDF', Icon: FileText },
+            { kind: 'image', label: 'صورة مختصرة', Icon: ImageIcon },
+            { kind: 'excel', label: 'تصدير Excel', Icon: FileSpreadsheet },
+          ] as const).map(({ kind, label, Icon }) => (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => void runExport(kind)}
+              disabled={exporting !== null}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Icon size={16} aria-hidden="true" />
+              {exporting === kind ? 'جارٍ التصدير…' : label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div hidden>
+        <TicketRatingsReport ref={pdfRef} {...reportProps} />
+        <TicketRatingsReport ref={imageRef} {...reportProps} compact />
       </div>
       {exportError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{exportError}</p>}
       {unknownSchools.length > 0 && (
@@ -418,7 +441,7 @@ function RatingReport({ analysis }: { analysis: RatingAnalysis }) {
                     {row.tickets ? (
                       <span className="flex items-center gap-2">
                         <span className="h-2 w-20 overflow-hidden rounded-full bg-slate-100">
-                          <span className="block h-full rounded-full" style={{ width: `${row.ratedPercent}%`, background: TICKETS_COLOR }} />
+                          <span className="block h-full rounded-full" style={{ width: `${row.ratedPercent}%`, background: RATED_COLOR }} />
                         </span>
                         {percent(row.ratedPercent)}
                       </span>
@@ -442,7 +465,7 @@ function RatingReport({ analysis }: { analysis: RatingAnalysis }) {
               <div key={rating} className="grid grid-cols-[7.5rem_minmax(0,1fr)_5.5rem] items-center gap-2 text-sm">
                 <span className="text-slate-800">{formatNumber(rating)} · {label}</span>
                 <span className="h-2.5 overflow-hidden rounded-full bg-slate-100">
-                  <span className={`block h-full rounded-full ${RATING_COLORS[rating]}`} style={{ width: `${summary.rated ? (count / summary.rated) * 100 : 0}%` }} />
+                  <span className="block h-full rounded-full" style={{ width: `${summary.rated ? (count / summary.rated) * 100 : 0}%`, background: RATING_FILLS[rating] }} />
                 </span>
                 <span className="whitespace-nowrap text-end text-slate-600">{formatNumber(count)} ({percent(summary.rated ? (count / summary.rated) * 100 : 0)})</span>
               </div>
@@ -456,7 +479,7 @@ function RatingReport({ analysis }: { analysis: RatingAnalysis }) {
               <div key={category.name} className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6.5rem] items-center gap-2 text-sm">
                 <span className="text-slate-800">{category.name}</span>
                 <span className="h-2.5 overflow-hidden rounded-full bg-slate-100">
-                  <span className="block h-full rounded-full" style={{ width: `${category.ratedPercent}%`, background: TICKETS_COLOR }} />
+                  <span className="block h-full rounded-full" style={{ width: `${category.ratedPercent}%`, background: RATED_COLOR }} />
                 </span>
                 <span className="whitespace-nowrap text-end text-slate-600">{percent(category.ratedPercent)} ({formatNumber(category.rated)}/{formatNumber(category.tickets)})</span>
               </div>
@@ -550,7 +573,7 @@ function SupervisorChart({
               <Bar dataKey="schools" name={schoolsLabel} fill={SCHOOLS_COLOR} maxBarSize={26} radius={[4, 4, 0, 0]} isAnimationActive={false}>
                 <LabelList dataKey="schools" {...label} />
               </Bar>
-              <Bar dataKey="tickets" name={ticketsLabel} fill={TICKETS_COLOR} maxBarSize={26} radius={[4, 4, 0, 0]} isAnimationActive={false}>
+              <Bar dataKey="tickets" name={ticketsLabel} fill={RATED_COLOR} maxBarSize={26} radius={[4, 4, 0, 0]} isAnimationActive={false}>
                 <LabelList dataKey="tickets" {...label} />
               </Bar>
             </BarChart>

@@ -151,6 +151,40 @@ function splitSectionAtRows(
   });
 }
 
+function applyLatinNumerals(root: HTMLElement) {
+  const textNodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node = textNodes.nextNode();
+  while (node) {
+    node.textContent = formatNumerals(node.textContent ?? '', 'latin');
+    node = textNodes.nextNode();
+  }
+}
+
+/** Downloads the whole report element as one PNG, in the look of the long PDF page. */
+export async function exportReportImage(reportElement: HTMLElement, fileName: string): Promise<void> {
+  const { toPng } = await import('html-to-image');
+  await document.fonts.ready;
+  const clone = reportElement.cloneNode(true) as HTMLElement;
+  clone.classList.add('report-export-mode', 'report-export-long-page');
+  clone.style.width = '816px';
+  clone.style.boxSizing = 'border-box';
+  clone.style.transform = 'none';
+  applyLatinNumerals(clone);
+  const host = document.createElement('div');
+  host.className = 'report-export-host';
+  host.style.width = '816px';
+  host.appendChild(clone);
+  document.body.appendChild(host);
+  try {
+    const link = document.createElement('a');
+    link.href = await toPng(clone, { pixelRatio: 2, cacheBust: true, backgroundColor: '#f4f6fb' });
+    link.download = fileName;
+    link.click();
+  } finally {
+    host.remove();
+  }
+}
+
 export async function exportReportPdf(
   reportElement: HTMLElement,
   fileName: string,
@@ -178,12 +212,7 @@ export async function exportReportPdf(
     clone.querySelectorAll(selector).forEach((element) => element.remove());
   });
   if (options.latinNumerals) {
-    const textNodes = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
-    let node = textNodes.nextNode();
-    while (node) {
-      node.textContent = formatNumerals(node.textContent ?? '', 'latin');
-      node = textNodes.nextNode();
-    }
+    applyLatinNumerals(clone);
   }
   const host = document.createElement('div');
   host.className = 'report-export-host';

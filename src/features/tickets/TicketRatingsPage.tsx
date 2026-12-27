@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, FileSpreadsheet, Upload } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, Copy, FileSpreadsheet, Save, Upload } from 'lucide-react';
 import {
   Bar, BarChart, CartesianGrid, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { z } from 'zod';
+import { usePermission } from '../../app/permissionContext';
 import { useDisplayFormat } from '../../app/useDisplayFormat';
 import { formatArabicCount } from '../../domain/arabicCount';
 import {
@@ -15,10 +16,14 @@ import { shortPersonName } from '../../domain/ticketReportPresentation';
 import { exportBrandedXlsx } from '../../lib/brandedXlsx';
 import { loadCurrentSchoolSupervisors } from '../../lib/schoolSupervisors';
 import { fetchAllPages, supabase } from '../../lib/supabase';
+import {
+  loadRatingReportFile, loadRatingReports, saveRatingReport, type RatingReport as SavedReport,
+} from '../../lib/ticketRatingReports';
 import { readTicketSpreadsheetRows } from './ticketSpreadsheet';
 
 type UploadedFile = { name: string; parsed: ParsedRatingFile };
-const FILE_KEY = ['ticket-ratings-file'];
+const DRAFT_KEY = ['ticket-ratings-draft'];
+const REPORTS_KEY = ['ticket-rating-reports'];
 const TICKETS_COLOR = '#d97706';
 const SCHOOLS_COLOR = '#3a5cb0';
 const RATING_COLORS: Record<number, string> = {
@@ -67,19 +72,48 @@ const errorText = (reason: unknown) => (reason instanceof Error ? reason.message
 
 export function TicketRatingsPage() {
   const queryClient = useQueryClient();
-  const { formatNumber } = useDisplayFormat();
+  const { formatNumber, formatDateTime } = useDisplayFormat();
+  const canSave = usePermission('tickets.import');
   const fileInput = useRef<HTMLInputElement>(null);
   const [isReading, setIsReading] = useState(false);
   const [fileError, setFileError] = useState('');
-  // Kept in the query cache so the analysis survives moving between pages in the same session.
-  const file = useQuery<UploadedFile | null>({
-    queryKey: FILE_KEY, queryFn: () => null, enabled: false, staleTime: Infinity, gcTime: Infinity,
-  }).data;
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // An uploaded sheet is a preview until it is saved. It lives in the query cache
+  // so it survives moving between pages in the same session.
+  const draft = useQuery<UploadedFile | null>({
+    queryKey: DRAFT_KEY, queryFn: () => null, enabled: false, staleTime: Infinity, gcTime: Infinity,
+  }).data ?? null;
+  const reports = useQuery({ queryKey: REPORTS_KEY, queryFn: loadRatingReports });
+  const saved = draft ? null : reports.data?.find(({ id }) => id === selectedId) ?? reports.data?.[0] ?? null;
+  const savedFile = useQuery({
+    queryKey: ['ticket-rating-report', saved?.id],
+    queryFn: () => loadRatingReportFile(saved!.id),
+    enabled: saved !== null,
+    staleTime: Infinity,
+  });
+  const file: UploadedFile | null = useMemo(
+    () => draft ?? (saved && savedFile.data ? { name: saved.file_name, parsed: savedFile.data } : null),
+    [draft, saved, savedFile.data],
+  );
   const references = useQuery({ queryKey: ['ticket-ratings-references'], queryFn: loadRatingReferences });
   const analysis = useMemo(
     () => (file && references.data ? analyzeTicketRatings(file.parsed.tickets, references.data) : null),
     [file, references.data],
   );
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!draft || !analysis) throw new Error('لا يوجد تحليل جاهز للحفظ.');
+      return saveRatingReport(draft.name, draft.parsed, analysis);
+    },
+    onSuccess: async (id) => {
+      await queryClient.invalidateQueries({ queryKey: REPORTS_KEY });
+      setSelectedId(id);
+      queryClient.setQueryData<UploadedFile | null>(DRAFT_KEY, null);
+    },
+  });
+  const samePeriod = draft && analysis?.firstDate
+    ? reports.data?.find((report) => report.first_date === analysis.firstDate && report.last_date === analysis.lastDate)
+    : undefined;
 
   async function onFileSelected(event: ChangeEvent<HTMLInputElement>) {
     const selected = event.target.files?.[0];
@@ -89,7 +123,8 @@ export function TicketRatingsPage() {
     setFileError('');
     try {
       const parsed = parseRatingRows(await readTicketSpreadsheetRows(selected));
-      queryClient.setQueryData<UploadedFile>(FILE_KEY, { name: selected.name, parsed });
+      save.reset();
+      queryClient.setQueryData<UploadedFile>(DRAFT_KEY, { name: selected.name, parsed });
     } catch (reason) {
       setFileError(errorText(reason));
     } finally {
@@ -118,7 +153,7 @@ export function TicketRatingsPage() {
         <button
           type="button"
           onClick={() => fileInput.current?.click()}
-          disabled={isReading}
+          disabled={isReading || save.isPending}
           className="inline-flex items-center gap-2 rounded-lg bg-brand-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
         >
           <Upload size={16} aria-hidden="true" />
@@ -127,6 +162,7 @@ export function TicketRatingsPage() {
         {file ? (
           <div className="min-w-0 flex-1 text-sm leading-6 text-slate-600">
             <p className="break-words font-semibold text-slate-900">{file.name}</p>
+            {saved && <p>حُفظ في {formatDateTime(saved.uploaded_at)}</p>}
             <p>
               {formatNumber(file.parsed.totalRows)} صف في الملف · {formatNumber(file.parsed.tickets.length)} داخل التحليل
               {' · '}{formatNumber(file.parsed.otherZones)} خارج {RATINGS_ZONE}
@@ -142,18 +178,108 @@ export function TicketRatingsPage() {
         ) : (
           <p className="text-sm text-slate-600">ملف Excel بأعمدة: رقم البلاغ، الحالة، Zone / المحافظة، الرقم الوزاري، المدرسة، التقييم.</p>
         )}
+        {draft && (
+          <div className="flex w-full flex-wrap items-center gap-3 border-t border-slate-200 pt-4">
+            {canSave && (
+              <button
+                type="button"
+                onClick={() => save.mutate()}
+                disabled={save.isPending || !analysis?.tickets.length}
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+              >
+                <Save size={16} aria-hidden="true" />
+                {save.isPending ? 'جارٍ الحفظ…' : 'حفظ التقرير للفريق'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => queryClient.setQueryData<UploadedFile | null>(DRAFT_KEY, null)}
+              disabled={save.isPending}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"
+            >
+              إلغاء المعاينة
+            </button>
+            <p className="text-sm text-slate-600">
+              {canSave ? 'هذه معاينة لا يراها غيرك حتى تحفظها.' : 'هذه معاينة لك فقط؛ الحفظ يحتاج صلاحية استيراد البلاغات.'}
+              {samePeriod && canSave && ` يوجد تقرير محفوظ لنفس الفترة (${formatDateTime(samePeriod.uploaded_at)})، وسيبقى مع التقرير الجديد.`}
+            </p>
+          </div>
+        )}
+        {save.error && <p role="alert" className="w-full rounded-lg bg-rose-50 p-3 text-sm text-rose-800">تعذر حفظ التقرير: {errorText(save.error)}</p>}
         {fileError && <p role="alert" className="w-full rounded-lg bg-rose-50 p-3 text-sm text-rose-800">تعذرت قراءة الملف: {fileError}</p>}
       </section>
 
       {references.error && (
         <p role="alert" className="rounded-lg bg-rose-50 p-4 text-sm text-rose-800">تعذر تحميل المدارس والمشرفين: {errorText(references.error)}</p>
       )}
+      {(reports.error || savedFile.error) && (
+        <p role="alert" className="rounded-lg bg-rose-50 p-4 text-sm text-rose-800">تعذر تحميل التقارير المحفوظة: {errorText(reports.error ?? savedFile.error)}</p>
+      )}
+      {saved && savedFile.isPending && <p role="status" className="card p-6 text-center text-sm text-slate-500">جارٍ تحميل التقرير…</p>}
       {file && references.isPending && <p role="status" className="card p-6 text-center text-sm text-slate-500">جارٍ ربط المدارس بالمشرفين…</p>}
       {analysis && !analysis.tickets.length && (
         <p className="card p-6 text-center text-sm text-slate-600">لا توجد بلاغات في {RATINGS_ZONE} داخل هذا الملف بعد استبعاد الحالات.</p>
       )}
-      {analysis && analysis.tickets.length > 0 && <RatingReport key={file?.name} analysis={analysis} />}
+      {analysis && analysis.tickets.length > 0 && <RatingReport key={saved?.id ?? file?.name} analysis={analysis} />}
+      {reports.data && reports.data.length > 0 && (
+        <SavedReports
+          reports={reports.data}
+          currentId={saved?.id ?? null}
+          disabled={draft !== null}
+          onOpen={(id) => { setSelectedId(id); window.scrollTo({ top: 0 }); }}
+        />
+      )}
     </div>
+  );
+}
+
+function SavedReports({ reports, currentId, disabled, onOpen }: {
+  reports: readonly SavedReport[];
+  currentId: string | null;
+  disabled: boolean;
+  onOpen: (id: string) => void;
+}) {
+  const { formatNumber, formatDate, formatDateTime } = useDisplayFormat();
+  return (
+    <section className="card p-5">
+      <h3 className="font-bold text-slate-900">التقارير المحفوظة ومقارنة الفترات</h3>
+      {disabled && <p className="mt-1 text-xs text-slate-500">احفظ المعاينة أو ألغها لفتح تقرير محفوظ.</p>}
+      <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+        <table className="ticket-table w-full text-sm">
+          <thead className="bg-[#21366a] text-white">
+            <tr>
+              {['الفترة', 'البلاغات', 'مقيّمة', 'نسبة التقييم', 'متوسط التقييم', 'مدارس لم تقيّم أي بلاغ', 'تاريخ الحفظ', 'التقرير'].map((label) => (
+                <th key={label} scope="col" className="whitespace-nowrap px-3 py-3 text-right font-semibold">{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {reports.map((report) => {
+              const { summary } = report;
+              const isCurrent = report.id === currentId;
+              return (
+                <tr key={report.id} className={`border-t border-slate-100 ${isCurrent ? 'bg-brand-50' : ''}`}>
+                  <th scope="row" className="whitespace-nowrap px-3 py-3 text-right font-semibold text-slate-900">
+                    {report.first_date && report.last_date ? `${formatDate(report.first_date)} إلى ${formatDate(report.last_date)}` : report.file_name}
+                  </th>
+                  <td className="px-3 py-3">{formatNumber(summary.tickets)}</td>
+                  <td className="px-3 py-3">{formatNumber(summary.rated)}</td>
+                  <td className="px-3 py-3">{formatNumber(Math.round(summary.ratedPercent * 10) / 10)}%</td>
+                  <td className="px-3 py-3">{summary.average === null ? '—' : formatNumber(summary.average.toFixed(2))}</td>
+                  <td className="px-3 py-3">{formatNumber(summary.schoolsNeverRated)} من {formatNumber(summary.schools)}</td>
+                  <td className="whitespace-nowrap px-3 py-3">{formatDateTime(report.uploaded_at)}</td>
+                  <td className="px-3 py-3">
+                    {isCurrent ? <span className="font-semibold text-slate-600">معروض الآن</span> : (
+                      <button type="button" onClick={() => onOpen(report.id)} disabled={disabled} className="font-bold text-brand-700 underline disabled:opacity-40">فتح</button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 

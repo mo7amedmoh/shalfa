@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  analyzeTicketRatings, dominantRatingSchool, parseRatingRows, ratingOutreach, UNASSIGNED_SUPERVISOR,
+  analyzeTicketRatings, dominantRatingSchool, parseRatingRows, ratingOutreach, ratingResponsibility, UNASSIGNED_SUPERVISOR,
   type RatingSchoolReference,
 } from './ticketRatings';
 
@@ -21,10 +21,10 @@ function row(values: Record<string, unknown> = {}) {
   };
 }
 const references: RatingSchoolReference[] = [
-  { ministryNo: 'M0100', name: 'مدرسة أ', supervisorId: 's1', supervisorName: 'أحمد' },
-  { ministryNo: '200', name: 'مدرسة ب', supervisorId: 's1', supervisorName: 'أحمد' },
-  { ministryNo: '300', name: 'مدرسة ج', supervisorId: 's2', supervisorName: 'خالد' },
-  { ministryNo: '400', name: 'مدرسة د', supervisorId: null, supervisorName: null },
+  { ministryNo: 'M0100', name: 'مدرسة أ', maintenance: { id: 's1', name: 'أحمد' }, cleaning: { id: 'c1', name: 'سالم' } },
+  { ministryNo: '200', name: 'مدرسة ب', maintenance: { id: 's1', name: 'أحمد' }, cleaning: { id: 'c1', name: 'سالم' } },
+  { ministryNo: '300', name: 'مدرسة ج', maintenance: { id: 's2', name: 'خالد' }, cleaning: { id: 'c1', name: 'سالم' } },
+  { ministryNo: '400', name: 'مدرسة د', maintenance: null, cleaning: null },
 ];
 const analyze = (rows: Record<string, unknown>[]) => analyzeTicketRatings(parseRatingRows(rows).tickets, references);
 
@@ -75,10 +75,37 @@ describe('analyzeTicketRatings', () => {
     });
   });
 
+  it.each([
+    ['أعمال النظافة العامة', 'cleaning'],
+    ['صيانة نظام الإنذار ومكافحة الحريق', 'contractor_safety'],
+    ['الأمن والسلامة', 'contractor_safety'],
+    ['صيانة المصاعد', 'contractor_elevators'],
+    ['صيانة الأعمال الصحية', 'maintenance'],
+    ['صيانة العناصر المعمارية والمدنية', 'maintenance'],
+    ['صيانة أجهزة التكييف', 'maintenance'],
+    ['التوريدات والتجهيزات', 'maintenance'],
+    ['غير محدد', 'maintenance'],
+  ])('sends «%s» to %s', (category, expected) => {
+    expect(ratingResponsibility(category)).toBe(expected);
+  });
+
+  it('splits one school between its supervisors and the safety contractor', () => {
+    const category = 'التصنيف (المستوى الثالث)';
+    const analysis = analyze([
+      row({ 'التقييم': 5 }), row({ [category]: 'أعمال النظافة العامة' }),
+      row({ [category]: 'صيانة نظام الإنذار ومكافحة الحريق' }), row({ 'الرقم الوزاري': 999, [category]: 'صيانة نظام الإنذار ومكافحة الحريق' }),
+    ]);
+    expect(analysis.supervisors.filter(({ tickets }) => tickets).map(({ name, rated, unrated, schoolsNeverRated }) => [name, rated, unrated, schoolsNeverRated]))
+      .toEqual([['أحمد', 1, 0, 0], ['سالم', 0, 1, 1], ['مقاول الأمن والسلامة', 0, 2, 2]]);
+    expect(analysis.summary).toMatchObject({ tickets: 4, schools: 2, schoolsNeverRated: 1 });
+    expect(analysis.schools.find(({ key }) => key === '100')).toMatchObject({ rated: 1, unrated: 2, pendingWith: ['سالم', 'مقاول الأمن والسلامة'] });
+    expect(analysis.responsibleSchools.filter(({ key }) => key === '100')).toHaveLength(3);
+  });
+
   it('keeps supervisors without tickets and shows unassigned schools', () => {
     const analysis = analyze([row({ 'الرقم الوزاري': 400 }), row({ 'الرقم الوزاري': 999, 'المدرسة': 'غير معروفة' })]);
     expect(analysis.supervisors.map(({ name, tickets }) => [name, tickets])).toEqual([
-      [UNASSIGNED_SUPERVISOR, 2], ['أحمد', 0], ['خالد', 0],
+      [UNASSIGNED_SUPERVISOR, 2], ['أحمد', 0], ['خالد', 0], ['سالم', 0], ['مقاول الأمن والسلامة', 0],
     ]);
     expect(analysis.schools.find(({ key }) => key === '999')).toMatchObject({ known: false, name: 'غير معروفة' });
   });

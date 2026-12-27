@@ -1,7 +1,22 @@
 import { normalizeImportName, normalizeMinistryNumber } from './imports';
+import { TICKET_RESPONSIBLE_LABELS } from './ticketResponsibility';
 
 export const RATINGS_ZONE = 'Zone 6';
-export const UNASSIGNED_SUPERVISOR = 'غير مسند';
+export const UNASSIGNED_SUPERVISOR = TICKET_RESPONSIBLE_LABELS.none;
+
+export type RatingResponsibility = 'maintenance' | 'cleaning' | 'contractor_safety' | 'contractor_elevators';
+const responsibilityOrder: readonly RatingResponsibility[] = [
+  'maintenance', 'cleaning', 'contractor_safety', 'contractor_elevators',
+];
+
+/** Who answers for a ticket, from the wording of «التصنيف (المستوى الثالث)». */
+export function ratingResponsibility(category: string): RatingResponsibility {
+  const text = normalizeImportName(category);
+  if (/نظاف/.test(text)) return 'cleaning';
+  if (/انذار|حريق|سلام/.test(text)) return 'contractor_safety';
+  if (/مصعد|مصاعد/.test(text)) return 'contractor_elevators';
+  return 'maintenance';
+}
 export const LOW_RATING_MAX = 2;
 export const SATISFIED_RATING_MIN = 4;
 
@@ -39,23 +54,26 @@ export type ParsedRatingFile = {
 export type RatingSchoolReference = {
   ministryNo: string | null;
   name: string | null;
-  supervisorId: string | null;
-  supervisorName: string | null;
+  maintenance: RatingSupervisorReference | null;
+  cleaning: RatingSupervisorReference | null;
 };
+export type RatingSupervisorReference = { id: string | null; name: string };
 
 export type RatingSchool = {
   key: string;
   ministryNo: string;
   name: string;
-  supervisorKey: string;
-  supervisorName: string;
   /** False when the ministry number is not in the schools database. */
   known: boolean;
   tickets: number;
   rated: number;
   unrated: number;
   average: number | null;
+  /** Names of those responsible for the tickets still waiting for a rating. */
+  pendingWith: string[];
 };
+/** A school seen through the tickets of one responsible party only. */
+export type ResponsibleSchool = RatingSchool & { supervisorKey: string; supervisorName: string };
 
 export type RatingSummary = {
   tickets: number;
@@ -74,14 +92,22 @@ export type RatingSummary = {
   schoolsNeverRated: number;
 };
 
-export type SupervisorRatings = RatingSummary & { key: string; name: string };
+export type SupervisorRatings = RatingSummary & {
+  key: string;
+  name: string;
+  responsibility: RatingResponsibility;
+  role: string;
+  assigned: boolean;
+};
 export type CategoryRatings = RatingSummary & { name: string };
-export type RatedTicketRow = RatingTicket & { schoolKey: string; supervisorKey: string; supervisorName: string };
+export type RatedTicketRow = RatingTicket & { schoolKey: string; supervisorKey: string; supervisorName: string; role: string };
 
 export type RatingAnalysis = {
   summary: RatingSummary;
   supervisors: SupervisorRatings[];
   schools: RatingSchool[];
+  /** One entry per school and responsible party; a school repeats when several parties serve it. */
+  responsibleSchools: ResponsibleSchool[];
   categories: CategoryRatings[];
   distribution: Array<{ rating: number; label: string; count: number }>;
   tickets: RatedTicketRow[];
@@ -225,54 +251,85 @@ export function analyzeTicketRatings(
   references: readonly RatingSchoolReference[],
 ): RatingAnalysis {
   const referenceByNumber = new Map<string, RatingSchoolReference>();
-  const supervisorNames = new Map<string, string>();
+  const parties = new Map<string, Pick<SupervisorRatings, 'name' | 'responsibility' | 'assigned'>>();
+  const partyKey = (responsibility: RatingResponsibility, supervisor?: RatingSupervisorReference | null) => (
+    supervisor ? `${responsibility}:${supervisor.id ?? supervisor.name}` : responsibility
+  );
   for (const reference of references) {
     const number = normalizeMinistryNumber(reference.ministryNo);
     if (number && !referenceByNumber.has(number)) referenceByNumber.set(number, reference);
-    const name = reference.supervisorName?.trim();
-    if (name) supervisorNames.set(reference.supervisorId ?? name, name);
+    for (const responsibility of ['maintenance', 'cleaning'] as const) {
+      const supervisor = reference[responsibility];
+      if (supervisor) parties.set(partyKey(responsibility, supervisor), { name: supervisor.name, responsibility, assigned: true });
+    }
   }
+  parties.set('contractor_safety', {
+    name: TICKET_RESPONSIBLE_LABELS.contractor_safety, responsibility: 'contractor_safety', assigned: true,
+  });
 
   const rows = tickets.map((ticket): RatedTicketRow => {
     const number = normalizeMinistryNumber(ticket.ministryNo);
-    const reference = referenceByNumber.get(number);
-    const name = reference?.supervisorName?.trim();
+    const responsibility = ratingResponsibility(ticket.category);
+    const isContractor = responsibility === 'contractor_safety' || responsibility === 'contractor_elevators';
+    const supervisor = isContractor ? null : referenceByNumber.get(number)?.[responsibility];
+    const key = partyKey(responsibility, supervisor);
+    const name = isContractor ? TICKET_RESPONSIBLE_LABELS[responsibility] : supervisor?.name ?? UNASSIGNED_SUPERVISOR;
+    if (!parties.has(key)) parties.set(key, { name, responsibility, assigned: isContractor });
     return {
       ...ticket,
       schoolKey: number || `name:${normalizeImportName(ticket.schoolName)}`,
-      supervisorKey: name ? reference?.supervisorId ?? name : '',
-      supervisorName: name ?? UNASSIGNED_SUPERVISOR,
+      supervisorKey: key,
+      supervisorName: name,
+      role: TICKET_RESPONSIBLE_LABELS[responsibility],
     };
   });
 
-  const schools = [...groupBy(rows, ({ schoolKey }) => schoolKey)].map(([key, group]): RatingSchool => {
+  const describeSchool = (key: string, group: readonly RatedTicketRow[]): RatingSchool => {
     const reference = referenceByNumber.get(key);
-    const rated = group.filter(({ rating }) => rating !== null).length;
+    const pending = group.filter(({ rating }) => rating === null);
     return {
       key,
       ministryNo: reference?.ministryNo ?? group[0].ministryNo,
       name: reference?.name?.trim() || group[0].schoolName,
-      supervisorKey: group[0].supervisorKey,
-      supervisorName: group[0].supervisorName,
       known: reference !== undefined,
       tickets: group.length,
-      rated,
-      unrated: group.length - rated,
+      rated: group.length - pending.length,
+      unrated: pending.length,
       average: averageRating(group),
+      pendingWith: [...new Set(pending.map(({ supervisorName }) => supervisorName))],
     };
-  }).sort((left, right) => right.unrated - left.unrated || left.name.localeCompare(right.name, 'ar'));
+  };
+  const mostPendingFirst = (left: RatingSchool, right: RatingSchool) => (
+    right.unrated - left.unrated || left.name.localeCompare(right.name, 'ar')
+  );
+  const schools = [...groupBy(rows, ({ schoolKey }) => schoolKey)]
+    .map(([key, group]) => describeSchool(key, group))
+    .sort(mostPendingFirst);
 
   const bySupervisor = groupBy(rows, ({ supervisorKey }) => supervisorKey);
-  if (bySupervisor.has('')) supervisorNames.set('', UNASSIGNED_SUPERVISOR);
-  const supervisors = [...supervisorNames]
-    .map(([key, name]): SupervisorRatings => ({ key, name, ...summarize(bySupervisor.get(key) ?? []) }))
-    .sort((left, right) => right.tickets - left.tickets || left.name.localeCompare(right.name, 'ar'));
+  const responsibleSchools = [...bySupervisor.values()]
+    .flatMap((partyRows) => [...groupBy(partyRows, ({ schoolKey }) => schoolKey)].map(([key, group]): ResponsibleSchool => ({
+      ...describeSchool(key, group),
+      supervisorKey: group[0].supervisorKey,
+      supervisorName: group[0].supervisorName,
+    })))
+    .sort(mostPendingFirst);
+  const supervisors = [...parties]
+    .map(([key, party]): SupervisorRatings => ({
+      key, ...party, role: TICKET_RESPONSIBLE_LABELS[party.responsibility], ...summarize(bySupervisor.get(key) ?? []),
+    }))
+    .sort((left, right) => (
+      responsibilityOrder.indexOf(left.responsibility) - responsibilityOrder.indexOf(right.responsibility)
+      || right.tickets - left.tickets
+      || left.name.localeCompare(right.name, 'ar')
+    ));
 
   const days = rows.map(({ createdAt }) => createdAt.slice(0, 10)).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)).sort();
   return {
     summary: summarize(rows),
     supervisors,
     schools,
+    responsibleSchools,
     categories: [...groupBy(rows, ({ category }) => category)]
       .map(([name, group]): CategoryRatings => ({ name, ...summarize(group) }))
       .sort((left, right) => right.tickets - left.tickets),

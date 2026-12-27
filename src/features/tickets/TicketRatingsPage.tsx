@@ -20,7 +20,9 @@ import {
   deleteRatingReport, loadRatingReportFile, loadRatingReports, saveRatingReport, type RatingReport as SavedReport,
 } from '../../lib/ticketRatingReports';
 import { exportReportImage, exportReportPdf } from '../../lib/reportPdf';
-import { RATED_COLOR, RATING_FILLS, SCHOOL_FORMS, SCHOOLS_COLOR, TICKET_FORMS } from './ticketRatingPresentation';
+import {
+  chartNameLines, RATED_COLOR, RATING_FILLS, RESPONSIBILITY_NOTE, SCHOOL_FORMS, supervisorPanels, SCHOOLS_COLOR, TICKET_FORMS,
+} from './ticketRatingPresentation';
 import { TicketRatingsReport } from './TicketRatingsReport';
 import { readTicketSpreadsheetRows } from './ticketSpreadsheet';
 
@@ -46,20 +48,22 @@ async function loadRatingReferences() {
     fetchAllPages<unknown>((from, to) => client.from('schools').select('id,name,ministry_no').order('id').range(from, to)),
     loadCurrentSchoolSupervisors(),
   ]);
-  const ids = [...new Set(current.flatMap((row) => row.maintenance_supervisor_id ?? []))];
+  const ids = [...new Set(current.flatMap((row) => [row.maintenance_supervisor_id, row.cleaning_supervisor_id].filter((id) => id !== null)))];
   // Roles that cannot read employees get no rows here; they see the first two words of the full name.
   const { data } = await client.from('employees').select('id,short_name').in('id', ids);
   const shortNames = new Map(shortNamesSchema.parse(data ?? []).map((row) => [row.id, row.short_name?.trim()]));
   const currentBySchool = new Map(current.map((row) => [row.school_id, row]));
+  const supervisor = (id: string | null = null, fullName: string | null = null) => {
+    const name = (id && shortNames.get(id)) || (fullName?.trim() ? shortPersonName(fullName) : '');
+    return name ? { id, name } : null;
+  };
   return schoolRowsSchema.parse(schoolRows).map((school) => {
     const assigned = currentBySchool.get(school.id);
-    const supervisorId = assigned?.maintenance_supervisor_id ?? null;
-    const fullName = assigned?.maintenance_supervisor_name?.trim();
     return {
       ministryNo: school.ministry_no,
       name: school.name,
-      supervisorId,
-      supervisorName: (supervisorId && shortNames.get(supervisorId)) || (fullName ? shortPersonName(fullName) : null),
+      maintenance: supervisor(assigned?.maintenance_supervisor_id, assigned?.maintenance_supervisor_name),
+      cleaning: supervisor(assigned?.cleaning_supervisor_id, assigned?.cleaning_supervisor_name),
     };
   });
 }
@@ -133,7 +137,7 @@ export function TicketRatingsPage() {
     <div className="space-y-5">
       <header>
         <h2 className="text-2xl font-bold text-brand-900">متابعة التقييمات</h2>
-        <p className="mt-1 text-sm text-slate-600">تقييم المدارس للبلاغات عند كل مشرف صيانة في {RATINGS_ZONE}.</p>
+        <p className="mt-1 text-sm text-slate-600">تقييم المدارس للبلاغات عند كل مشرف ومقاول في {RATINGS_ZONE}.</p>
       </header>
 
       <section aria-label="رفع شيت البلاغات" className="card flex flex-wrap items-center gap-4 p-5">
@@ -359,17 +363,17 @@ function RatingReport({ analysis, updatedAt }: { analysis: RatingAnalysis; updat
       {
         name: 'المشرفون',
         title: 'متابعة التقييمات حسب المشرف',
-        columns: ['المشرف', 'البلاغات', 'بلاغات مقيّمة', 'بلاغات غير مقيّمة', 'نسبة التقييم %', 'متوسط التقييم', 'المدارس', 'مدارس قيّمت', 'مدارس لديها بلاغات غير مقيّمة', 'مدارس لم تقيّم أي بلاغ'],
+        columns: ['المسؤول', 'الدور', 'البلاغات', 'بلاغات مقيّمة', 'بلاغات غير مقيّمة', 'نسبة التقييم %', 'متوسط التقييم', 'المدارس', 'مدارس قيّمت', 'مدارس لديها بلاغات غير مقيّمة', 'مدارس لم تقيّم أي بلاغ'],
         rows: analysis.supervisors.map((row) => [
-          row.name, row.tickets, row.rated, row.unrated, round(row.ratedPercent), round(row.average),
+          row.name, row.role, row.tickets, row.rated, row.unrated, round(row.ratedPercent), round(row.average),
           row.schools, row.schoolsWithRated, row.schoolsWithUnrated, row.schoolsNeverRated,
         ]),
       },
       {
         name: 'المدارس',
         title: 'متابعة التقييمات حسب المدرسة',
-        columns: ['المشرف', 'الرقم الوزاري', 'المدرسة', 'الحالة', 'البلاغات', 'مقيّمة', 'غير مقيّمة', 'متوسط التقييم'],
-        rows: [...analysis.schools]
+        columns: ['المسؤول', 'الرقم الوزاري', 'المدرسة', 'الحالة', 'البلاغات', 'مقيّمة', 'غير مقيّمة', 'متوسط التقييم'],
+        rows: [...analysis.responsibleSchools]
           .sort((left, right) => left.supervisorName.localeCompare(right.supervisorName, 'ar'))
           .map((school) => [
             school.supervisorName, school.ministryNo, school.name, VIEWS.find(({ test }) => test(school))?.label ?? '',
@@ -379,9 +383,9 @@ function RatingReport({ analysis, updatedAt }: { analysis: RatingAnalysis; updat
       {
         name: 'البلاغات',
         title: 'البلاغات وتقييماتها',
-        columns: ['رقم البلاغ', 'تاريخ الإنشاء', 'المشرف', 'الرقم الوزاري', 'المدرسة', 'التصنيف', 'الحالة', 'التقييم', 'الوصف'],
+        columns: ['رقم البلاغ', 'تاريخ الإنشاء', 'المسؤول', 'الدور', 'الرقم الوزاري', 'المدرسة', 'التصنيف', 'الحالة', 'التقييم', 'الوصف'],
         rows: analysis.tickets.map((ticket) => [
-          ticket.caseId, ticket.createdAt, ticket.supervisorName, ticket.ministryNo, ticket.schoolName,
+          ticket.caseId, ticket.createdAt, ticket.supervisorName, ticket.role, ticket.ministryNo, ticket.schoolName,
           ticket.category, ticket.status, ticket.rating ?? 'لم يقيّم', ticket.description,
         ]),
       },
@@ -452,7 +456,7 @@ function RatingReport({ analysis, updatedAt }: { analysis: RatingAnalysis; updat
       />
       <SupervisorChart
         title="المدارس التي لم تقيّم"
-        note="المدرسة التي قيّمت بعض بلاغاتها فقط تُحسب في الرسمين."
+        note="المدرسة التي قيّمت بعض بلاغاتها فقط تُحسب في رسمي «قيّمت» و«لم تقيّم»."
         supervisors={analysis.supervisors}
         ticketsLabel="عدد البلاغات غير المقيّمة"
         schoolsLabel="المدارس غير المقيّمة"
@@ -462,12 +466,13 @@ function RatingReport({ analysis, updatedAt }: { analysis: RatingAnalysis; updat
       <SchoolNames analysis={analysis} />
 
       <section className="card p-5">
-        <h3 className="mb-4 font-bold text-slate-900">مقارنة المشرفين</h3>
+        <h3 className="mb-4 font-bold text-slate-900">مقارنة المشرفين والمقاولين</h3>
+        <p className="-mt-3 mb-4 text-xs text-slate-500">{RESPONSIBILITY_NOTE}</p>
         <div className="overflow-x-auto rounded-xl border border-slate-200">
           <table className="ticket-table w-full text-sm">
             <thead className="bg-[#21366a] text-white">
               <tr>
-                {['المشرف', 'البلاغات', 'مقيّمة', 'غير مقيّمة', 'نسبة التقييم', 'متوسط التقييم', 'المدارس', 'لم تقيّم أي بلاغ'].map((label) => (
+                {['المسؤول', 'البلاغات', 'مقيّمة', 'غير مقيّمة', 'نسبة التقييم', 'متوسط التقييم', 'المدارس', 'لم تقيّم أي بلاغ'].map((label) => (
                   <th key={label} scope="col" className="whitespace-nowrap px-3 py-3 text-right font-semibold">{label}</th>
                 ))}
               </tr>
@@ -475,7 +480,7 @@ function RatingReport({ analysis, updatedAt }: { analysis: RatingAnalysis; updat
             <tbody>
               {analysis.supervisors.map((row) => (
                 <tr key={row.key} className="border-t border-slate-100">
-                  <th scope="row" className="whitespace-nowrap px-3 py-3 text-right font-semibold text-slate-900">{row.name}</th>
+                  <th scope="row" className="whitespace-nowrap px-3 py-3 text-right font-semibold text-slate-900">{row.name}{row.role !== row.name && <span className="block text-xs font-normal text-slate-500">{row.role}</span>}</th>
                   <td className="px-3 py-3">{formatNumber(row.tickets)}</td>
                   <td className="px-3 py-3">{formatNumber(row.rated)}</td>
                   <td className="px-3 py-3">{formatNumber(row.unrated)}</td>
@@ -551,7 +556,7 @@ function RatingReport({ analysis, updatedAt }: { analysis: RatingAnalysis; updat
 function Insights({ analysis, percent }: { analysis: RatingAnalysis; percent: (value: number) => string }) {
   const { formatNumber } = useDisplayFormat();
   const { summary } = analysis;
-  const active = analysis.supervisors.filter(({ key, tickets }) => key && tickets > 0);
+  const active = analysis.supervisors.filter(({ assigned, tickets }) => assigned && tickets > 0);
   const byRate = [...active].sort((left, right) => right.ratedPercent - left.ratedPercent);
   const best = byRate[0];
   const without = active.filter(({ rated }) => rated === 0);
@@ -565,7 +570,7 @@ function Insights({ analysis, percent }: { analysis: RatingAnalysis; percent: (v
       : null,
     without.length ? `بلا أي تقييم: ${without.map(({ name, tickets: count }) => `${name} (${tickets(count)})`).join('، ')}.` : null,
     outreach.tickets
-      ? `أولوية التواصل: ${outreach.schools.map(({ name, supervisorName, unrated }) => `${name} (${formatNumber(unrated)}، ${supervisorName})`).join('، ')}. تقييم بلاغاتها المتبقية (${formatNumber(outreach.tickets)}) يرفع النسبة من ${percent(summary.ratedPercent)} إلى ${percent(outreach.percentAfter)}.`
+      ? `أولوية التواصل: ${outreach.schools.map(({ name, pendingWith, unrated }) => `${name} (${formatNumber(unrated)}، ${pendingWith.join(' و')})`).join('، ')}. تقييم بلاغاتها المتبقية (${formatNumber(outreach.tickets)}) يرفع النسبة من ${percent(summary.ratedPercent)} إلى ${percent(outreach.percentAfter)}.`
       : null,
     dominant ? `${percent(dominant.percent)} من التقييمات جاءت من مدرسة واحدة: ${dominant.school.name}، فالمتوسط متأثر برأيها أكثر من غيرها.` : null,
     summary.rated > 0 && summary.low === 0 ? 'لا توجد تقييمات منخفضة (1 أو 2) في هذه الفترة.' : null,
@@ -581,6 +586,14 @@ function Insights({ analysis, percent }: { analysis: RatingAnalysis; percent: (v
   );
 }
 
+function NameTick({ x = 0, y = 0, payload }: { x?: number; y?: number; payload?: { value: string } }) {
+  return (
+    <text x={x} y={y + 6} textAnchor="middle" fontSize="12" fill="#334155">
+      {chartNameLines(payload?.value ?? '').map((line, index) => <tspan key={line} x={x} dy={index ? 15 : 8}>{line}</tspan>)}
+    </text>
+  );
+}
+
 function SupervisorChart({
   title, note, supervisors, ticketsLabel, schoolsLabel, read,
 }: {
@@ -592,36 +605,44 @@ function SupervisorChart({
   read: (row: SupervisorRatings) => { tickets: number; schools: number };
 }) {
   const { formatNumber } = useDisplayFormat();
-  const data = supervisors.map((row) => ({ name: row.name, ...read(row) }));
+  // One scale for both panels, so their columns can be compared.
+  const maximum = Math.max(1, ...supervisors.map((row) => read(row).tickets));
   const label = { position: 'top' as const, fontSize: 13, fontWeight: 700, fill: '#334155', formatter: (value: number) => formatNumber(value) };
   return (
     <section className="card p-5">
       <h3 className="font-bold text-slate-900">{title}</h3>
       {note && <p className="mt-1 text-xs text-slate-500">{note}</p>}
-      <div className="mt-3 overflow-x-auto overflow-y-hidden">
-        <div className="h-72" style={{ minWidth: supervisors.length * 84 }} dir="ltr">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} barGap={2} barCategoryGap="28%" margin={{ top: 24, right: 8, bottom: 0, left: 8 }}>
-              <CartesianGrid stroke="#eef1f6" vertical={false} />
-              <XAxis dataKey="name" reversed interval={0} tick={{ fontSize: 12, fill: '#334155' }} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} />
-              <YAxis hide allowDecimals={false} />
-              <Tooltip
-                cursor={{ fill: '#f1f3f9' }}
-                contentStyle={{ direction: 'rtl', textAlign: 'right', borderRadius: 10, borderColor: '#e2e7f2', fontSize: 13 }}
-                itemStyle={{ color: '#334155' }}
-                formatter={(value) => formatNumber(Number(value))}
-              />
-              <Legend iconType="square" iconSize={11} formatter={(value) => <span className="mx-1 text-sm text-slate-700">{value}</span>} />
-              <Bar dataKey="schools" name={schoolsLabel} fill={SCHOOLS_COLOR} maxBarSize={26} radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                <LabelList dataKey="schools" {...label} />
-              </Bar>
-              <Bar dataKey="tickets" name={ticketsLabel} fill={RATED_COLOR} maxBarSize={26} radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                <LabelList dataKey="tickets" {...label} />
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+      {supervisorPanels(supervisors).map((panel) => (
+        <div key={panel.title} className="mt-4">
+          <h4 className="text-sm font-semibold text-slate-600">{panel.title}</h4>
+          {panel.rows.some((row) => read(row).tickets > 0) ? (
+            <div className="mt-3 overflow-x-auto overflow-y-hidden">
+              <div className="h-72" style={{ minWidth: panel.rows.length * 84 }} dir="ltr">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={panel.rows.map((row) => ({ name: row.name, ...read(row) }))} barGap={2} barCategoryGap="28%" margin={{ top: 24, right: 8, bottom: 0, left: 8 }}>
+                    <CartesianGrid stroke="#eef1f6" vertical={false} />
+                    <XAxis dataKey="name" reversed interval={0} height={42} tick={<NameTick />} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} />
+                    <YAxis hide allowDecimals={false} domain={[0, maximum]} />
+                    <Tooltip
+                      cursor={{ fill: '#f1f3f9' }}
+                      contentStyle={{ direction: 'rtl', textAlign: 'right', borderRadius: 10, borderColor: '#e2e7f2', fontSize: 13 }}
+                      itemStyle={{ color: '#334155' }}
+                      formatter={(value) => formatNumber(Number(value))}
+                    />
+                    <Legend iconType="square" iconSize={11} formatter={(value) => <span className="mx-1 text-sm text-slate-700">{value}</span>} />
+                    <Bar dataKey="schools" name={schoolsLabel} fill={SCHOOLS_COLOR} maxBarSize={26} radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                      <LabelList dataKey="schools" {...label} />
+                    </Bar>
+                    <Bar dataKey="tickets" name={ticketsLabel} fill={RATED_COLOR} maxBarSize={26} radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                      <LabelList dataKey="tickets" {...label} />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          ) : <p className="mt-2 text-sm text-slate-700">{ticketsLabel}: {formatNumber(0)} عند الجميع.</p>}
         </div>
-      </div>
+      ))}
     </section>
   );
 }
@@ -635,7 +656,7 @@ function SchoolNames({ analysis }: { analysis: RatingAnalysis }) {
   const groups = analysis.supervisors
     .map((supervisor) => ({
       supervisor,
-      schools: analysis.schools.filter((school) => school.supervisorKey === supervisor.key && selected.test(school)),
+      schools: analysis.responsibleSchools.filter((school) => school.supervisorKey === supervisor.key && selected.test(school)),
     }))
     .filter(({ schools }) => schools.length > 0);
 
@@ -655,9 +676,10 @@ function SchoolNames({ analysis }: { analysis: RatingAnalysis }) {
 
   return (
     <section className="card p-5">
-      <h3 className="mb-3 font-bold text-slate-900">أسماء المدارس عند كل مشرف</h3>
+      <h3 className="mb-3 font-bold text-slate-900">أسماء المدارس عند كل مشرف ومقاول</h3>
+      <p className="-mt-2 mb-3 text-xs text-slate-500">{RESPONSIBILITY_NOTE}</p>
       <div role="group" aria-label="حالة تقييم المدارس" className="mb-4 flex flex-wrap gap-2">
-        {VIEWS.map(({ key, label, test }) => (
+        {VIEWS.map(({ key, label }) => (
           <button
             key={key}
             type="button"
@@ -665,7 +687,7 @@ function SchoolNames({ analysis }: { analysis: RatingAnalysis }) {
             onClick={() => setView(key)}
             className={`rounded-lg border px-3 py-2 text-sm font-bold ${view === key ? 'border-brand-800 bg-brand-800 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
           >
-            {label} ({formatNumber(analysis.schools.filter(test).length)})
+            {label}
           </button>
         ))}
       </div>
@@ -675,7 +697,7 @@ function SchoolNames({ analysis }: { analysis: RatingAnalysis }) {
         {groups.map(({ supervisor, schools }) => (
           <div key={supervisor.key}>
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-              <h4 className="font-bold text-brand-900">{supervisor.name} <span className="font-normal text-slate-500">({formatNumber(schools.length)})</span></h4>
+              <h4 className="font-bold text-brand-900">{supervisor.name} <span className="font-normal text-slate-500">({formatNumber(schools.length)})</span>{supervisor.role !== supervisor.name && <span className="block text-xs font-normal text-slate-500">{supervisor.role}</span>}</h4>
               <button
                 type="button"
                 onClick={() => void copyNames(supervisor.key, supervisor.name, schools)}

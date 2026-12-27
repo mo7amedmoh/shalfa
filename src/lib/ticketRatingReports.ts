@@ -81,3 +81,9 @@ export async function saveRatingReport(
   if (error) throw new Error(error.message);
   return z.object({ id: z.string() }).parse(data).id;
 }
+
+/** The database keeps a full copy of the deleted report in the audit log. */
+export async function deleteRatingReport(id: string): Promise<void> {
+  const { error } = await requireClient().rpc('delete_ticket_rating_report', { p_report_id: id });
+  if (error) throw new Error(error.message);
+}

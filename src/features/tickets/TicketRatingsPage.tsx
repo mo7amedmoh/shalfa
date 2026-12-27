@@ -17,7 +17,7 @@ import { exportBrandedXlsx } from '../../lib/brandedXlsx';
 import { loadCurrentSchoolSupervisors } from '../../lib/schoolSupervisors';
 import { fetchAllPages, supabase } from '../../lib/supabase';
 import {
-  loadRatingReportFile, loadRatingReports, saveRatingReport, type RatingReport as SavedReport,
+  deleteRatingReport, loadRatingReportFile, loadRatingReports, saveRatingReport, type RatingReport as SavedReport,
 } from '../../lib/ticketRatingReports';
 import { exportReportImage, exportReportPdf } from '../../lib/reportPdf';
 import { RATED_COLOR, RATING_FILLS, SCHOOL_FORMS, SCHOOLS_COLOR, TICKET_FORMS } from './ticketRatingPresentation';
@@ -236,6 +236,20 @@ function SavedReports({ reports, currentId, disabled, onOpen }: {
   onOpen: (id: string) => void;
 }) {
   const { formatNumber, formatDate, formatDateTime } = useDisplayFormat();
+  const queryClient = useQueryClient();
+  const canDelete = usePermission('tickets.settings');
+  const [deleting, setDeleting] = useState<SavedReport | null>(null);
+  const remove = useMutation({
+    mutationFn: (report: SavedReport) => deleteRatingReport(report.id),
+    onSuccess: async (_, report) => {
+      setDeleting(null);
+      await queryClient.invalidateQueries({ queryKey: REPORTS_KEY });
+      queryClient.removeQueries({ queryKey: ['ticket-rating-report', report.id] });
+    },
+  });
+  const periodText = (report: SavedReport) => (report.first_date && report.last_date
+    ? `${formatDate(report.first_date)} إلى ${formatDate(report.last_date)}`
+    : report.file_name);
   return (
     <section className="card p-5">
       <h3 className="font-bold text-slate-900">التقارير المحفوظة ومقارنة الفترات</h3>
@@ -256,7 +270,7 @@ function SavedReports({ reports, currentId, disabled, onOpen }: {
               return (
                 <tr key={report.id} className={`border-t border-slate-100 ${isCurrent ? 'bg-brand-50' : ''}`}>
                   <th scope="row" className="whitespace-nowrap px-3 py-3 text-right font-semibold text-slate-900">
-                    {report.first_date && report.last_date ? `${formatDate(report.first_date)} إلى ${formatDate(report.last_date)}` : report.file_name}
+                    {periodText(report)}
                   </th>
                   <td className="px-3 py-3">{formatNumber(summary.tickets)}</td>
                   <td className="px-3 py-3">{formatNumber(summary.rated)}</td>
@@ -264,9 +278,19 @@ function SavedReports({ reports, currentId, disabled, onOpen }: {
                   <td className="px-3 py-3">{summary.average === null ? '—' : formatNumber(summary.average.toFixed(2))}</td>
                   <td className="px-3 py-3">{formatNumber(summary.schoolsNeverRated)} من {formatNumber(summary.schools)}</td>
                   <td className="whitespace-nowrap px-3 py-3">{formatDateTime(report.uploaded_at)}</td>
-                  <td className="px-3 py-3">
+                  <td className="whitespace-nowrap px-3 py-3">
                     {isCurrent ? <span className="font-semibold text-slate-600">معروض الآن</span> : (
                       <button type="button" onClick={() => onOpen(report.id)} disabled={disabled} className="font-bold text-brand-700 underline disabled:opacity-40">فتح</button>
+                    )}
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() => { remove.reset(); setDeleting(report); }}
+                        aria-label={`حذف تقرير ${periodText(report)}، المحفوظ في ${formatDateTime(report.uploaded_at)}`}
+                        className="ms-4 font-bold text-rose-700 underline"
+                      >
+                        حذف
+                      </button>
                     )}
                   </td>
                 </tr>
@@ -275,6 +299,24 @@ function SavedReports({ reports, currentId, disabled, onOpen }: {
           </tbody>
         </table>
       </div>
+      {deleting && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-4">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="rating-delete-title" className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
+            <h4 id="rating-delete-title" className="text-lg font-bold text-rose-800">حذف تقرير {periodText(deleting)}</h4>
+            <p className="mt-3 text-sm leading-7 text-slate-700">
+              الملف: {deleting.file_name}، حُفظ في {formatDateTime(deleting.uploaded_at)}، وفيه {formatArabicCount(deleting.summary.tickets, formatNumber, TICKET_FORMS)}.
+              سيختفي التقرير عند كل الفريق ولا يمكن استرجاعه من التطبيق، وتبقى نسخة كاملة منه في سجل التدقيق. قاعدة بيانات البلاغات لا تتأثر.
+            </p>
+            {remove.error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">تعذر حذف التقرير: {errorText(remove.error)}</p>}
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus onClick={() => setDeleting(null)} disabled={remove.isPending} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50">رجوع</button>
+              <button type="button" onClick={() => remove.mutate(deleting)} disabled={remove.isPending} className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                {remove.isPending ? 'جارٍ الحذف…' : 'حذف التقرير'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

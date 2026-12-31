@@ -53,6 +53,8 @@ export interface TicketSlaResult {
   deadlineAt: Date;
   /** Set when the deadline counts from a modification instead of the creation date. */
   renewedAt: Date | null;
+  /** Within SLA because the platform said so at the last upload; there is no remaining time to show. */
+  withinByPlatform: boolean;
 }
 
 function getPrioritySetting(
@@ -78,7 +80,7 @@ function getCreatedAt(value: string | Date, ticketId: string): Date {
 }
 
 export interface TicketSlaWindow {
-  basis: 'created' | 'modified' | 'missing-modified-date';
+  basis: 'created' | 'modified' | 'platform' | 'missing-modified-date';
   startAt: Date;
   deadlineAt: Date;
 }
@@ -86,6 +88,8 @@ export interface TicketSlaWindow {
 /**
  * The SLA runs from the creation date. A ticket the platform still reported as within SLA when it
  * was uploaded, although that deadline had passed, was modified: its SLA runs from the modification.
+ * If that renewed deadline had passed at upload too, the platform's "within SLA" is trusted: the
+ * ticket is not breached and its real deadline is unknown.
  */
 export function resolveTicketSlaWindow(
   ticket: Pick<TicketSlaRecord, 'id' | 'created_at' | 'slm_raw' | 'modified_at' | 'last_uploaded_at'>,
@@ -103,7 +107,11 @@ export function resolveTicketSlaWindow(
   if (!Number.isFinite(modifiedAt) || modifiedAt <= createdAt.getTime() || modifiedAt > uploadedAt) {
     return { basis: 'missing-modified-date', ...fromCreation };
   }
-  return { basis: 'modified', startAt: new Date(modifiedAt), deadlineAt: new Date(modifiedAt + allowedMs) };
+  return {
+    basis: modifiedAt + allowedMs > uploadedAt ? 'modified' : 'platform',
+    startAt: new Date(modifiedAt),
+    deadlineAt: new Date(modifiedAt + allowedMs),
+  };
 }
 
 export function calculateOpenTicketSla(
@@ -121,14 +129,15 @@ export function calculateOpenTicketSla(
       const priority = getPrioritySetting(ticket, priorities);
       const { basis, startAt, deadlineAt } = resolveTicketSlaWindow(ticket, priority.resolve_hours);
       const assignee = resolveTicketResponsible(ticket, categories, currentSupervisors).assignee;
-      if (basis === 'missing-modified-date') {
+      if (basis === 'missing-modified-date' || basis === 'platform') {
         return {
           ticketId: ticket.id,
           assignee,
           remainingTime: { hours: 0, minutes: 0, isNegative: false },
-          slaStatus: MISSING_MODIFIED_DATE_STATUS,
+          slaStatus: basis === 'platform' ? 'ضمن المهلة' : MISSING_MODIFIED_DATE_STATUS,
           deadlineAt,
-          renewedAt: null,
+          renewedAt: basis === 'platform' ? startAt : null,
+          withinByPlatform: basis === 'platform',
         };
       }
       const remainingMs = deadlineAt.getTime() - now.getTime();
@@ -152,6 +161,7 @@ export function calculateOpenTicketSla(
         slaStatus,
         deadlineAt,
         renewedAt: basis === 'modified' ? startAt : null,
+        withinByPlatform: false,
       };
     });
 }

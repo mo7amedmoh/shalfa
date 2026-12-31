@@ -204,7 +204,7 @@ export function buildTicketImportPreview({
     let modifiedAt = ticket.modified_at;
     if (!modifiedAt && current?.modified_at) {
       const stored = openTicketSlaWindow({ ...ticket, modified_at: current.modified_at }, hoursByPriority, uploadedAt);
-      if (stored?.basis !== 'modified' || stored.deadlineAt > now) modifiedAt = current.modified_at;
+      if (stored?.basis !== 'platform') modifiedAt = current.modified_at;
     }
     const preparedTicket = {
       ...ticket,

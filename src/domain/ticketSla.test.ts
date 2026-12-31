@@ -209,7 +209,14 @@ describe('calculateOpenTicketSla', () => {
         remainingTime: { hours: 1, minutes: 0, isNegative: false },
         renewedAt: new Date(hoursAgo(1)),
       });
-      expect(run({ modified_at: hoursAgo(3) }).slaStatus).toBe('مخترق');
+      // The renewed deadline passed after the upload.
+      expect(run({ modified_at: hoursAgo(3), last_uploaded_at: hoursAgo(2) })).toMatchObject({
+        slaStatus: 'مخترق', withinByPlatform: false,
+      });
+    });
+
+    it('trusts the platform when the renewed deadline had also passed at upload', () => {
+      expect(run({ modified_at: hoursAgo(3) })).toMatchObject({ slaStatus: 'ضمن المهلة', withinByPlatform: true });
     });
 
     it('asks for the modification date instead of reporting a breach', () => {

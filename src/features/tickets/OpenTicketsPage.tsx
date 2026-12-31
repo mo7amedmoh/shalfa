@@ -85,6 +85,7 @@ type OpenTicketPage = {
     remainingTime: { hours: number; minutes: number; isNegative: boolean };
     slaStatus: TicketSlaResult['slaStatus'] | 'مهلة غير معرفة';
     renewedAt: Date | null;
+    withinByPlatform: boolean;
     priorityCheck: TicketPriorityCheck;
   }>;
   hasMore: boolean;
@@ -307,6 +308,7 @@ function addSlaToRows(
         remainingTime: { hours: 0, minutes: 0, isNegative: false },
         slaStatus: 'مهلة غير معرفة' as const,
         renewedAt: null,
+        withinByPlatform: false,
         priorityCheck: null,
       }];
     }
@@ -324,6 +326,7 @@ function addSlaToRows(
       remainingTime: sla.remainingTime,
       slaStatus: sla.slaStatus,
       renewedAt: sla.renewedAt,
+      withinByPlatform: sla.withinByPlatform,
       priorityCheck: checkTicketPriority(
         ticket.description,
         references.priorities.find((priority) =>
@@ -380,7 +383,7 @@ async function loadSummary(priorities: readonly Priority[], schoolMatcher: Schoo
       if (normalizeTicketText(priority.key) === normalizeTicketText('مرتفع')) summary.high += 1;
       const { basis, deadlineAt } = resolveTicketSlaWindow({ ...ticket, id: ticket.case_id }, priority.resolve_hours);
       if (basis === 'missing-modified-date') summary.missingModifiedDates.push(ticket.case_id);
-      else if (deadlineAt.getTime() <= now) summary.breached += 1;
+      else if (basis !== 'platform' && deadlineAt.getTime() <= now) summary.breached += 1;
     }
     if (rows.length < STATUS_SCAN_SIZE) return summary;
   }
@@ -605,7 +608,7 @@ export function OpenTicketsPage() {
         name: 'البلاغات المفتوحة',
         title: 'البلاغات المفتوحة',
         columns: [...OPEN_TICKET_EXPORT_COLUMNS],
-        rows: tickets.map(({ ticket, assignee, remainingTime, slaStatus }) => {
+        rows: tickets.map(({ ticket, assignee, remainingTime, slaStatus, withinByPlatform }) => {
           const priority = prioritiesById.get(ticket.priority_id ?? '')
             ?? references.priorities.find(({ key }) => key === ticket.priority_key);
           const school = schoolsById.get(ticket.school_id ?? '');
@@ -618,7 +621,7 @@ export function OpenTicketsPage() {
             'التصنيف': ticketLayerDisplayText(ticket, references.layerMappings),
             'الوصف': ticket.description || '—',
             'الأولوية': priority?.label || ticket.priority_key || '—',
-            'الوقت المتبقي': slaStatus === MISSING_MODIFIED_DATE_STATUS ? '' : remainingLabel(remainingTime, formatNumber),
+            'الوقت المتبقي': slaStatus === MISSING_MODIFIED_DATE_STATUS || withinByPlatform ? '' : remainingLabel(remainingTime, formatNumber),
             'حالة SLA': slaStatus,
             'حالة SLM': ticket.slm_raw || '—',
           };
@@ -907,7 +910,7 @@ export function OpenTicketsPage() {
                 </tr>
               </thead>
               <tbody>
-                {pageQuery.data.tickets.map(({ ticket, assignee, remainingTime, slaStatus, renewedAt, priorityCheck }) => {
+                {pageQuery.data.tickets.map(({ ticket, assignee, remainingTime, slaStatus, renewedAt, withinByPlatform, priorityCheck }) => {
                   const priority = references?.priorities.find((item) => (
                     ticket.priority_id ? item.id === ticket.priority_id : item.key === ticket.priority_key
                   ));
@@ -977,7 +980,7 @@ export function OpenTicketsPage() {
                     'الوقت المتبقي وحالة SLA': (
                       <div className="grid justify-items-start gap-1">
                       <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${slaTone(slaStatus)}`}>
-                        {slaStatus !== 'مهلة غير معرفة' && slaStatus !== MISSING_MODIFIED_DATE_STATUS && (
+                        {slaStatus !== 'مهلة غير معرفة' && slaStatus !== MISSING_MODIFIED_DATE_STATUS && !withinByPlatform && (
                           <>
                             <span dir="ltr">{remainingLabel(remainingTime, formatNumber)}</span>
                             <span aria-hidden="true">·</span>
@@ -985,7 +988,7 @@ export function OpenTicketsPage() {
                         )}
                         <span>{slaStatus}</span>
                       </span>
-                      {renewedAt && <span className="whitespace-normal text-xs text-slate-500">مهلة جديدة من التعديل: {formatDateTime(renewedAt.toISOString())}</span>}
+                      {renewedAt && <span className="whitespace-normal text-xs text-slate-500">{withinByPlatform ? 'حسب المنصة، آخر تعديل' : 'مهلة جديدة من التعديل'}: {formatDateTime(renewedAt.toISOString())}</span>}
                       </div>
                     ),
                     'حالة SLM': ticket.slm_raw || '—',

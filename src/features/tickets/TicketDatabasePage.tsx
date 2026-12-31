@@ -21,6 +21,7 @@ import {
   upsertTicketRowsInBatches,
 } from '../../domain/ticketImportSave';
 import { saveTicketManualResolution } from './ticketManualResolution';
+import { TicketModifiedDateAlert } from './TicketModifiedDateAlert';
 import { TicketManualResolutionDialog } from './TicketManualResolutionDialog';
 import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { fetchAllPages, supabase } from '../../lib/supabase';
@@ -196,6 +197,7 @@ export function TicketDatabasePage() {
       const parsed: ParsedTicketImport = {
         tickets: parsedFiles.flatMap(({ tickets }) => tickets),
         rejectedRows: parsedFiles.flatMap(({ rejectedRows }) => rejectedRows),
+        modifiedColumnMissing: parsedFiles.some(({ modifiedColumnMissing }) => modifiedColumnMissing),
       };
       setPreview(buildTicketImportPreview({
         existingTickets: referencesQuery.data.tickets,
@@ -351,6 +353,8 @@ export function TicketDatabasePage() {
             ))}
           </section>
 
+          <TicketModifiedDateAlert caseIds={preview.missingModifiedDates} source={preview.modifiedColumnMissing ? 'file-without-column' : 'file'} />
+
           {canImport && (
             <section className="card space-y-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -440,6 +444,7 @@ export function TicketDatabasePage() {
       )}
       {databaseStats && (
         <>
+          {!preview && <TicketModifiedDateAlert caseIds={databaseStats.missingModifiedDates} />}
           <section aria-label="إحصائيات قاعدة البلاغات" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {[
               { label: 'إجمالي البلاغات', value: formatNumber(databaseStats.total) },

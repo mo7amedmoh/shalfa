@@ -5,7 +5,13 @@ import { useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { usePermission } from '../../app/permissionContext';
 import { useDisplayFormat } from '../../app/useDisplayFormat';
-import { calculateOpenTicketSla, type TicketSlaRecord } from '../../domain/ticketSla';
+import {
+  calculateOpenTicketSla,
+  MISSING_MODIFIED_DATE_STATUS,
+  resolveTicketSlaWindow,
+  type TicketSlaRecord,
+  type TicketSlaResult,
+} from '../../domain/ticketSla';
 import { resolveTicketLayerCategory } from '../../domain/ticketLayerClassification';
 import {
   createTicketSchoolSearchMatcher,
@@ -20,6 +26,7 @@ import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { fetchAllPages, supabase } from '../../lib/supabase';
 import { loadCurrentSchoolSupervisors } from '../../lib/schoolSupervisors';
 import { saveTicketManualResolution, saveTicketManualResolutions } from './ticketManualResolution';
+import { TicketModifiedDateAlert } from './TicketModifiedDateAlert';
 import { TicketManualResolutionDialog } from './TicketManualResolutionDialog';
 import {
   defaultOpenTicketColumnSettings,
@@ -76,7 +83,8 @@ type OpenTicketPage = {
     assignee: string | null;
     deadlineAt: Date;
     remainingTime: { hours: number; minutes: number; isNegative: boolean };
-    slaStatus: 'ضمن المهلة' | 'تحذير' | 'مخترق' | 'مهلة غير معرفة';
+    slaStatus: TicketSlaResult['slaStatus'] | 'مهلة غير معرفة';
+    renewedAt: Date | null;
     priorityCheck: TicketPriorityCheck;
   }>;
   hasMore: boolean;
@@ -276,6 +284,9 @@ function addSlaToRows(
       school_id: ticket.school_id,
       created_at: ticket.created_at,
       manual_resolved: ticket.manual_resolved,
+      slm_raw: ticket.slm_raw,
+      modified_at: ticket.modified_at,
+      last_uploaded_at: ticket.last_uploaded_at,
     };
   });
   const slaById = new Map(calculateOpenTicketSla(
@@ -295,6 +306,7 @@ function addSlaToRows(
         deadlineAt: new Date(ticket.created_at),
         remainingTime: { hours: 0, minutes: 0, isNegative: false },
         slaStatus: 'مهلة غير معرفة' as const,
+        renewedAt: null,
         priorityCheck: null,
       }];
     }
@@ -311,6 +323,7 @@ function addSlaToRows(
       deadlineAt: sla.deadlineAt,
       remainingTime: sla.remainingTime,
       slaStatus: sla.slaStatus,
+      renewedAt: sla.renewedAt,
       priorityCheck: checkTicketPriority(
         ticket.description,
         references.priorities.find((priority) =>
@@ -347,10 +360,10 @@ async function loadSummary(priorities: readonly Priority[], schoolMatcher: Schoo
   const prioritiesById = new Map(priorities.map((priority) => [priority.id, priority]));
   const prioritiesByKey = new Map(priorities.map((priority) => [normalizeTicketText(priority.key), priority]));
   const now = Date.now();
-  const summary = { open: 0, critical: 0, high: 0, breached: 0 };
+  const summary = { open: 0, critical: 0, high: 0, breached: 0, missingModifiedDates: [] as string[] };
   for (let offset = 0; ; offset += STATUS_SCAN_SIZE) {
     const { data, error } = await client.from('tickets')
-      .select('priority_id,priority_key,status_raw,created_at,school_id,school_no_raw,manual_resolved')
+      .select('case_id,priority_id,priority_key,status_raw,slm_raw,created_at,modified_at,last_uploaded_at,school_id,school_no_raw,manual_resolved')
       .order('id')
       .range(offset, offset + STATUS_SCAN_SIZE - 1);
     if (error) throw error;
@@ -365,9 +378,9 @@ async function loadSummary(priorities: readonly Priority[], schoolMatcher: Schoo
       if (!priority) continue;
       if (priority.is_critical) summary.critical += 1;
       if (normalizeTicketText(priority.key) === normalizeTicketText('مرتفع')) summary.high += 1;
-      const createdAt = Date.parse(ticket.created_at);
-      if (Number.isFinite(createdAt)
-        && createdAt + priority.resolve_hours * 60 * 60 * 1000 <= now) summary.breached += 1;
+      const { basis, deadlineAt } = resolveTicketSlaWindow({ ...ticket, id: ticket.case_id }, priority.resolve_hours);
+      if (basis === 'missing-modified-date') summary.missingModifiedDates.push(ticket.case_id);
+      else if (deadlineAt.getTime() <= now) summary.breached += 1;
     }
     if (rows.length < STATUS_SCAN_SIZE) return summary;
   }
@@ -384,7 +397,7 @@ function priorityTone(priority: Priority | undefined): string {
 
 function slaTone(status: OpenTicketPage['tickets'][number]['slaStatus']): string {
   if (status === 'مخترق') return 'bg-rose-100 text-rose-800';
-  if (status === 'تحذير') return 'bg-amber-100 text-amber-900';
+  if (status === 'تحذير' || status === MISSING_MODIFIED_DATE_STATUS) return 'bg-amber-100 text-amber-900';
   if (status === 'مهلة غير معرفة') return 'bg-slate-100 text-slate-700';
   return 'bg-emerald-100 text-emerald-800';
 }
@@ -432,11 +445,12 @@ export function OpenTicketsPage() {
   const [priorityId, setPriorityId] = useState('all');
   const [owner, setOwner] = useState('all');
   const initialSlaStatus = searchParams.get('sla');
-  const [slaStatus, setSlaStatus] = useState<'all' | 'at-risk' | 'تحذير' | 'مخترق' | 'missing-deadline'>(
+  const [slaStatus, setSlaStatus] = useState<'all' | 'at-risk' | 'تحذير' | 'مخترق' | 'missing-deadline' | typeof MISSING_MODIFIED_DATE_STATUS>(
     initialSlaStatus === 'warning' ? 'تحذير'
       : initialSlaStatus === 'breached' ? 'مخترق'
         : initialSlaStatus === 'at-risk' ? 'at-risk'
           : initialSlaStatus === 'missing-deadline' ? 'missing-deadline'
+          : initialSlaStatus === 'missing-modified-date' ? MISSING_MODIFIED_DATE_STATUS
           : 'all',
   );
   const [schoolSearch, setSchoolSearch] = useState('');
@@ -604,7 +618,7 @@ export function OpenTicketsPage() {
             'التصنيف': ticketLayerDisplayText(ticket, references.layerMappings),
             'الوصف': ticket.description || '—',
             'الأولوية': priority?.label || ticket.priority_key || '—',
-            'الوقت المتبقي': remainingLabel(remainingTime, formatNumber),
+            'الوقت المتبقي': slaStatus === MISSING_MODIFIED_DATE_STATUS ? '' : remainingLabel(remainingTime, formatNumber),
             'حالة SLA': slaStatus,
             'حالة SLM': ticket.slm_raw || '—',
           };
@@ -694,6 +708,8 @@ export function OpenTicketsPage() {
         </div>
       )}
 
+      <TicketModifiedDateAlert caseIds={summaryQuery.data?.missingModifiedDates ?? []} />
+
       <section aria-label="ملخص البلاغات المفتوحة" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
           { label: 'حرجة', value: summaryQuery.data?.critical, className: 'border-rose-200 bg-rose-50 text-rose-800' },
@@ -729,11 +745,11 @@ export function OpenTicketsPage() {
           <select
             value={slaStatus}
             onChange={(event) => {
-              const value = event.target.value as 'all' | 'at-risk' | 'تحذير' | 'مخترق' | 'missing-deadline';
+              const value = event.target.value as typeof slaStatus;
               resetPage(() => setSlaStatus(value));
               const next = new URLSearchParams(searchParams);
               if (value === 'all') next.delete('sla');
-              else next.set('sla', value === 'تحذير' ? 'warning' : value === 'مخترق' ? 'breached' : value);
+              else next.set('sla', value === 'تحذير' ? 'warning' : value === 'مخترق' ? 'breached' : value === MISSING_MODIFIED_DATE_STATUS ? 'missing-modified-date' : value);
               setSearchParams(next, { replace: true });
             }}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2"
@@ -743,6 +759,7 @@ export function OpenTicketsPage() {
             <option value="تحذير">تحذير</option>
             <option value="مخترق">مخترق</option>
             <option value="missing-deadline">أولوية بلا مهلة معرفة</option>
+            <option value={MISSING_MODIFIED_DATE_STATUS}>{MISSING_MODIFIED_DATE_STATUS}</option>
           </select>
         </label>
         <label className="grid gap-1 text-sm font-semibold">
@@ -890,7 +907,7 @@ export function OpenTicketsPage() {
                 </tr>
               </thead>
               <tbody>
-                {pageQuery.data.tickets.map(({ ticket, assignee, remainingTime, slaStatus, priorityCheck }) => {
+                {pageQuery.data.tickets.map(({ ticket, assignee, remainingTime, slaStatus, renewedAt, priorityCheck }) => {
                   const priority = references?.priorities.find((item) => (
                     ticket.priority_id ? item.id === ticket.priority_id : item.key === ticket.priority_key
                   ));
@@ -958,8 +975,9 @@ export function OpenTicketsPage() {
                       </div>
                     ),
                     'الوقت المتبقي وحالة SLA': (
+                      <div className="grid justify-items-start gap-1">
                       <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${slaTone(slaStatus)}`}>
-                        {slaStatus !== 'مهلة غير معرفة' && (
+                        {slaStatus !== 'مهلة غير معرفة' && slaStatus !== MISSING_MODIFIED_DATE_STATUS && (
                           <>
                             <span dir="ltr">{remainingLabel(remainingTime, formatNumber)}</span>
                             <span aria-hidden="true">·</span>
@@ -967,6 +985,8 @@ export function OpenTicketsPage() {
                         )}
                         <span>{slaStatus}</span>
                       </span>
+                      {renewedAt && <span className="whitespace-normal text-xs text-slate-500">مهلة جديدة من التعديل: {formatDateTime(renewedAt.toISOString())}</span>}
+                      </div>
                     ),
                     'حالة SLM': ticket.slm_raw || '—',
                   };

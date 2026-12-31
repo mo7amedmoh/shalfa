@@ -149,4 +149,13 @@ describe('parseTicketRows', () => {
     expect(result.tickets[0].description).toHaveLength(2000);
     expect(result.tickets[0].description).toBe('س'.repeat(2000));
   });
+
+  it('reads the modification date and reports when the column is missing', () => {
+    expect(parseTicketRows([row()])).toMatchObject({ modifiedColumnMissing: true, tickets: [{ modified_at: null }] });
+    for (const header of ['تاريخ التعديل', '(عدم التعديل) تاريخ التعديل', 'Modified On']) {
+      expect(parseTicketRows([row({ [header]: '27/10/2026, 1:05:00 م' })])).toMatchObject({
+        modifiedColumnMissing: false, tickets: [{ modified_at: '2026-10-27T13:05:00+03:00' }],
+      });
+    }
+  });
 });

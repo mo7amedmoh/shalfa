@@ -13,6 +13,7 @@ export interface TicketImportRecord {
   slm_status: TicketSlmStatus;
   created_at: string;
   resolved_at: string | null;
+  modified_at: string | null;
   description: string;
   layer2_raw: string | null;
   layer2_key: string | null;
@@ -36,6 +37,8 @@ export interface RejectedTicketImportRow {
 export interface ParsedTicketImport {
   tickets: TicketImportRecord[];
   rejectedRows: RejectedTicketImportRow[];
+  /** True when the file has no modification date column. */
+  modifiedColumnMissing?: boolean;
 }
 
 type TicketImportField =
@@ -52,7 +55,8 @@ type TicketImportField =
   | 'schoolType'
   | 'needsAttention'
   | 'layer2'
-  | 'resolvedAt';
+  | 'resolvedAt'
+  | 'modifiedAt';
 
 const fieldAliases: Record<TicketImportField, readonly string[]> = {
   caseId: ['مُعرّف الحالة', 'معرف الحالة', 'رقم الحالة', 'case id', 'ticket id', 'ticket number'],
@@ -69,6 +73,10 @@ const fieldAliases: Record<TicketImportField, readonly string[]> = {
   needsAttention: ['بحاجة إلى الانتباه', 'بحاجة الى الانتباه', 'needs attention'],
   layer2: ['الطبقة 2 للفئة', 'الفئة الطبقة 2', 'category level 2'],
   resolvedAt: ['تاريخ الحل', 'تاريخ الإغلاق', 'تاريخ الاغلاق', 'resolved date', 'closed date'],
+  modifiedAt: [
+    'تاريخ التعديل', 'تاريخ آخر تعديل', 'تاريخ التعديل الأخير', 'آخر تعديل', 'وقت التعديل',
+    'modified on', 'modified at', 'modified date', 'last modified', 'last modified date',
+  ],
 };
 
 const requiredFields: readonly TicketImportField[] = [
@@ -177,7 +185,7 @@ function booleanValue(value: unknown): boolean {
   return ['true', 'yes', '1', 'صواب', 'صحيح', 'نعم'].includes(normalizeTicketText(textValue(value)));
 }
 
-function slmStatus(value: string): TicketSlmStatus {
+export function ticketSlmStatus(value: string): TicketSlmStatus {
   const text = normalizeTicketText(value);
   if (text.includes('ضمن المهلة الزمنية')) return 'within';
   if (text.includes('تحذير') || text.includes('قابل للاختراق')) return 'warning';
@@ -219,6 +227,8 @@ function findColumns(headers: readonly string[]): Partial<Record<TicketImportFie
     const alias = aliases.find((candidate) => normalizedHeaders.has(normalizeTicketText(candidate)));
     if (alias) columns[field] = normalizedHeaders.get(normalizeTicketText(alias));
   }
+  // Platform exports may prefix this header, e.g. "(Do Not Modify) Modified On".
+  columns.modifiedAt ??= headers.find((header) => /(تاريخ التعديل|modified on)$/.test(normalizeTicketText(header)));
   return columns;
 }
 
@@ -256,9 +266,10 @@ export function parseTicketRows(rows: readonly Record<string, unknown>[]): Parse
       priority_id: null,
       status_raw: status,
       slm_raw: slm,
-      slm_status: slmStatus(slm),
+      slm_status: ticketSlmStatus(slm),
       created_at: createdAt!,
       resolved_at: parseTicketDate(getValue('resolvedAt')),
+      modified_at: parseTicketDate(getValue('modifiedAt')),
       description: plainDescription(getValue('description')),
       layer2_raw: layer2 || null,
       layer2_key: layer2 ? normalizeTicketText(layer2) : null,
@@ -274,5 +285,5 @@ export function parseTicketRows(rows: readonly Record<string, unknown>[]): Parse
     });
   });
 
-  return { tickets, rejectedRows };
+  return { tickets, rejectedRows, modifiedColumnMissing: !columns.modifiedAt };
 }

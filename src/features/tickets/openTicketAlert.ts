@@ -76,6 +76,9 @@ export async function loadOpenTicketAlert(): Promise<OpenTicketAlert> {
       school_id: ticket.school_id,
       created_at: ticket.created_at,
       manual_resolved: ticket.manual_resolved,
+      slm_raw: ticket.slm_raw,
+      modified_at: ticket.modified_at,
+      last_uploaded_at: ticket.last_uploaded_at,
     };
   });
 

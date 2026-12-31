@@ -207,7 +207,7 @@ function statusTone(status: TicketBrowserStatus): string {
 
 function complianceTone(compliance: TicketBrowserCompliance): string {
   if (compliance === 'breached') return 'bg-rose-100 text-rose-800';
-  if (compliance === 'warning') return 'bg-amber-100 text-amber-900';
+  if (compliance === 'warning' || compliance === 'missing-modified-date') return 'bg-amber-100 text-amber-900';
   if (compliance === 'within') return 'bg-emerald-100 text-emerald-800';
   return 'bg-slate-100 text-slate-600';
 }

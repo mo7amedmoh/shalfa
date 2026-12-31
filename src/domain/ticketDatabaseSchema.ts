@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const ticketPriorityRowSchema = z.object({
   id: z.string(),
   key: z.string(),
+  resolve_hours: z.number(),
 });
 
 export const ticketCategoryRowSchema = z.object({
@@ -29,6 +30,7 @@ export const ticketDatabaseRowSchema = z.object({
   slm_status: z.enum(['within', 'warning', 'breached', 'unknown']),
   created_at: z.string(),
   resolved_at: z.string().nullable(),
+  modified_at: z.string().nullable(),
   description: z.string(),
   layer2_raw: z.string().nullable(),
   layer2_key: z.string().nullable(),

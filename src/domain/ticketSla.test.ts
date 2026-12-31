@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateOpenTicketSla, type TicketSlaRecord } from './ticketSla';
+import { calculateOpenTicketSla, MISSING_MODIFIED_DATE_STATUS, type TicketSlaRecord } from './ticketSla';
 import type { CurrentSchoolSupervisors } from './schoolSupervisors';
 
 const now = new Date('2026-12-04T12:00:00.000Z');
@@ -194,5 +194,33 @@ describe('calculateOpenTicketSla', () => {
     );
 
     expect(results.map(({ ticketId }) => ticketId)).toEqual(['in-progress', 'new-status']);
+  });
+
+  describe('tickets modified on the platform', () => {
+    const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 3_600_000).toISOString();
+    const late = { created_at: hoursAgo(30), slm_raw: 'ضمن المهلة الزمنية', last_uploaded_at: hoursAgo(0) };
+    const run = (overrides: Partial<TicketSlaRecord>) => calculateOpenTicketSla(
+      [ticket({ ...late, ...overrides })], priorities, categories, supervisors, now,
+    )[0];
+
+    it('restarts the SLA from the modification date', () => {
+      expect(run({ modified_at: hoursAgo(1) })).toMatchObject({
+        slaStatus: 'ضمن المهلة',
+        remainingTime: { hours: 1, minutes: 0, isNegative: false },
+        renewedAt: new Date(hoursAgo(1)),
+      });
+      expect(run({ modified_at: hoursAgo(3) }).slaStatus).toBe('مخترق');
+    });
+
+    it('asks for the modification date instead of reporting a breach', () => {
+      expect(run({}).slaStatus).toBe(MISSING_MODIFIED_DATE_STATUS);
+      expect(run({ modified_at: hoursAgo(40) }).slaStatus).toBe(MISSING_MODIFIED_DATE_STATUS);
+    });
+
+    it('keeps the creation deadline when the platform does not show a renewed SLA', () => {
+      expect(run({ modified_at: hoursAgo(1), slm_raw: 'تم اختراقه' }).slaStatus).toBe('مخترق');
+      // Uploaded before the deadline, so "within SLA" was simply true at that time.
+      expect(run({ last_uploaded_at: hoursAgo(29) }).slaStatus).toBe('مخترق');
+    });
   });
 });

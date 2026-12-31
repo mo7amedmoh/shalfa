@@ -22,6 +22,7 @@ export function buildTicketUpsertRows(
       slm_status: ticket.slm_status,
       created_at: ticket.created_at,
       resolved_at: ticket.resolved_at,
+      modified_at: ticket.modified_at,
       description: ticket.description,
       layer2_raw: ticket.layer2_raw,
       layer2_key: ticket.layer2_key,

@@ -142,6 +142,8 @@ const ticketKpiRowSchema = z.object({
   slm_raw: z.string(),
   created_at: z.string(),
   resolved_at: z.string().nullable(),
+  modified_at: z.string().nullable(),
+  last_uploaded_at: z.string(),
   layer2_raw: z.string().nullable(),
   layer2_key: z.string().nullable(),
   layer3_raw: z.string().nullable(),
@@ -246,6 +248,8 @@ async function loadStoredTicketKpis(): Promise<StoredTicketKpis> {
         created_at: ticket.created_at,
         resolved_at: ticket.resolved_at,
         slm_raw: ticket.slm_raw,
+        modified_at: ticket.modified_at,
+        last_uploaded_at: ticket.last_uploaded_at,
         manual_resolved: ticket.manual_resolved,
       };
     });

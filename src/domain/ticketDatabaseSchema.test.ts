@@ -22,6 +22,7 @@ describe('ticket database schemas', () => {
     const priority = ticketPriorityRowSchema.parse({
       id: '00000000-0000-4000-8000-000000000001',
       key: 'حرج',
+      resolve_hours: 2,
     });
     const category = ticketCategoryRowSchema.parse({
       id: '00000000-0000-4000-8000-000000000002',
@@ -45,6 +46,7 @@ describe('ticket database schemas', () => {
       slm_status: 'within',
       created_at: '2026-10-26T08:09:15+03:00',
       resolved_at: null,
+      modified_at: null,
       description: 'بلاغ',
       layer2_raw: null,
       layer2_key: null,
@@ -63,7 +65,7 @@ describe('ticket database schemas', () => {
     expect(category.key).toBe('كفاءة شبكة الكهرباء');
     expect(migration).toMatch(/create table public\.ticket_priorities\s*\(\s*id uuid primary key/);
     expect(migration).toMatch(/priority_id uuid references public\.ticket_priorities\(id\)/);
-    expect(APP_SCHEMA_SELECT.ticketPriorities).toBe('id,key');
+    expect(APP_SCHEMA_SELECT.ticketPriorities).toBe('id,key,resolve_hours');
     expect(manualResolutionMigration).toContain('create trigger tickets_preserve_manual_resolution');
     expect(manualResolutionMigration).toContain('set_ticket_manual_resolution');
     expect(manualResolutionMigration).toContain('set_tickets_manual_resolution');

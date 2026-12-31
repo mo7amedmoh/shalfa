@@ -78,6 +78,8 @@ const ticketPeriodRowSchema = z.object({
   status_raw: z.string(),
   slm_raw: z.string(),
   created_at: z.string(),
+  modified_at: z.string().nullable(),
+  last_uploaded_at: z.string(),
   layer2_key: z.string().nullable(),
   layer3_key: z.string().nullable(),
   school_id: z.string().nullable(),
@@ -301,7 +303,7 @@ async function loadPeriodAnalysis(
 
   for (let offset = 0; ; offset += BATCH_SIZE) {
     const { data, error } = await supabase.from('tickets')
-      .select('case_id,priority_key,priority_id,status_raw,slm_raw,created_at,layer2_key,layer3_key,school_id,manual_resolved')
+      .select('case_id,priority_key,priority_id,status_raw,slm_raw,created_at,modified_at,last_uploaded_at,layer2_key,layer3_key,school_id,manual_resolved')
       .gte('created_at', from)
       .lt('created_at', to)
       .order('created_at')
@@ -323,6 +325,8 @@ async function loadPeriodAnalysis(
         school_id: ticket.school_id,
         created_at: ticket.created_at,
         slm_raw: ticket.slm_raw,
+        modified_at: ticket.modified_at,
+        last_uploaded_at: ticket.last_uploaded_at,
         manual_resolved: ticket.manual_resolved,
       };
     });
@@ -507,7 +511,7 @@ async function loadTaskPeriodAnalysis(
 
   for (let offset = 0; ; offset += BATCH_SIZE) {
     const { data, error } = await supabase.from('tickets')
-      .select('id,case_id,priority_key,priority_id,status_raw,slm_raw,created_at,layer2_key,layer3_key,school_id,building_name,manual_resolved')
+      .select('id,case_id,priority_key,priority_id,status_raw,slm_raw,created_at,modified_at,last_uploaded_at,layer2_key,layer3_key,school_id,building_name,manual_resolved')
       .gte('created_at', from)
       .lt('created_at', to)
       .order('created_at')
@@ -534,6 +538,8 @@ async function loadTaskPeriodAnalysis(
         school_name: ticket.building_name,
         created_at: ticket.created_at,
         slm_raw: ticket.slm_raw,
+        modified_at: ticket.modified_at,
+        last_uploaded_at: ticket.last_uploaded_at,
         manual_resolved: ticket.manual_resolved,
         layer2_key: ticket.layer2_key,
         layer3_key: ticket.layer3_key,
@@ -637,7 +643,7 @@ async function loadMonthlyCompliance(references: References): Promise<MonthlyTic
 
   for (let offset = 0; ; offset += BATCH_SIZE) {
     const { data, error } = await supabase.from('tickets')
-      .select('case_id,priority_key,priority_id,status_raw,slm_raw,created_at,layer2_key,layer3_key,school_id,manual_resolved')
+      .select('case_id,priority_key,priority_id,status_raw,slm_raw,created_at,modified_at,last_uploaded_at,layer2_key,layer3_key,school_id,manual_resolved')
       .gte('created_at', from)
       .lt('created_at', to)
       .order('created_at')
@@ -659,6 +665,8 @@ async function loadMonthlyCompliance(references: References): Promise<MonthlyTic
         school_id: ticket.school_id,
         created_at: ticket.created_at,
         slm_raw: ticket.slm_raw,
+        modified_at: ticket.modified_at,
+        last_uploaded_at: ticket.last_uploaded_at,
         manual_resolved: ticket.manual_resolved,
       };
     });

@@ -6,6 +6,8 @@ import {
   type RejectedTicketImportRow,
   type TicketImportRecord,
 } from './ticketImport';
+import { normalizeTicketText } from './ticketAnalysis';
+import { resolveTicketSlaWindow } from './ticketSla';
 
 export interface ExistingTicketForPreview {
   case_id: string;
@@ -14,6 +16,8 @@ export interface ExistingTicketForPreview {
   slm_raw: string;
   created_at: string;
   resolved_at: string | null;
+  modified_at?: string | null;
+  last_uploaded_at?: string;
   description: string;
   layer2_raw?: string | null;
   layer2_key: string | null;
@@ -38,6 +42,7 @@ export interface TicketLayerMapping {
 export interface TicketPreviewPriority {
   id: string;
   key: string;
+  resolve_hours?: number;
 }
 
 export type TicketPreviewRowStatus = 'new' | 'updated' | 'unchanged';
@@ -66,6 +71,9 @@ export interface TicketImportPreview {
   fileDateRange: { first: string; last: string } | null;
   latestDatabaseDate: string | null;
   fileIsOlder: boolean;
+  /** Open tickets whose SLA was renewed on the platform but came without a modification date. */
+  missingModifiedDates: string[];
+  modifiedColumnMissing: boolean;
 }
 
 export interface TicketDatabaseStats {
@@ -74,6 +82,7 @@ export interface TicketDatabaseStats {
   lastUploadAt: string | null;
   oldestCreatedAt: string | null;
   newestCreatedAt: string | null;
+  missingModifiedDates: string[];
   unknownPriorities: TicketPreviewValueCount[];
   unknownStatuses: TicketPreviewValueCount[];
   unknownLayers: Array<TicketPreviewValueCount & { kind: 'layer2' | 'layer3' }>;
@@ -105,6 +114,31 @@ function sameDate(left: string | null, right: string | null): boolean {
   return Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime === rightTime;
 }
 
+type SlaWindowTicket = Pick<
+  ExistingTicketForPreview,
+  'case_id' | 'priority_key' | 'status_raw' | 'slm_raw' | 'created_at' | 'modified_at' | 'manual_resolved'
+>;
+
+function openTicketSlaWindow(
+  ticket: SlaWindowTicket,
+  hoursByPriority: ReadonlyMap<string, number | undefined>,
+  uploadedAt: string | undefined,
+) {
+  const hours = hoursByPriority.get(normalizeTicketText(ticket.priority_key));
+  if (!hours || !isOpenTicketStatus(ticket.status_raw, ticket.manual_resolved)) return null;
+  return resolveTicketSlaWindow({
+    id: ticket.case_id,
+    created_at: ticket.created_at,
+    slm_raw: ticket.slm_raw,
+    modified_at: ticket.modified_at,
+    last_uploaded_at: uploadedAt,
+  }, hours);
+}
+
+function resolveHoursByPriority(priorities: readonly TicketPreviewPriority[]) {
+  return new Map(priorities.map(({ key, resolve_hours }) => [normalizeTicketText(key), resolve_hours]));
+}
+
 function sortedCounts(counts: ReadonlyMap<string, number>): TicketPreviewValueCount[] {
   return [...counts].map(([value, count]) => ({ value, count }))
     .sort((left, right) => right.count - left.count || left.value.localeCompare(right.value, 'ar'));
@@ -125,13 +159,18 @@ export function buildTicketImportPreview({
   schools,
   priorities,
   layerMappings,
+  now = new Date(),
 }: {
   parsed: ParsedTicketImport;
   existingTickets: readonly ExistingTicketForPreview[];
   schools: readonly TicketPreviewSchool[];
   priorities: readonly TicketPreviewPriority[];
   layerMappings: readonly TicketLayerMapping[];
+  now?: Date;
 }): TicketImportPreview {
+  const uploadedAt = now.toISOString();
+  const hoursByPriority = resolveHoursByPriority(priorities);
+  const missingModifiedDates: string[] = [];
   const existingByCaseId = new Map(existingTickets.map((ticket) => [ticket.case_id, ticket]));
   const schoolsByMinistryKey = new Map<string, TicketPreviewSchool[]>();
   for (const school of schools) {
@@ -159,8 +198,17 @@ export function buildTicketImportPreview({
     }
 
     const schoolId = resolveSchoolId(ticket.school_no_raw, schoolsByMinistryKey);
+    const current = existingByCaseId.get(ticket.case_id);
+    // A file without the modification date keeps the stored one, unless its renewed SLA has ended
+    // too: the platform still says "within", so the ticket was modified again.
+    let modifiedAt = ticket.modified_at;
+    if (!modifiedAt && current?.modified_at) {
+      const stored = openTicketSlaWindow({ ...ticket, modified_at: current.modified_at }, hoursByPriority, uploadedAt);
+      if (stored?.basis !== 'modified' || stored.deadlineAt > now) modifiedAt = current.modified_at;
+    }
     const preparedTicket = {
       ...ticket,
+      modified_at: modifiedAt,
       priority_id: priorityIds.get(ticket.priority_key) ?? null,
       school_id: schoolId,
     };
@@ -181,7 +229,11 @@ export function buildTicketImportPreview({
       else unknownLayers.set(mapKey, { value: kind === 'layer2' ? ticket.layer2_raw ?? value : ticket.layer3_raw ?? value, kind, count: 1 });
     }
 
-    const current = existingByCaseId.get(ticket.case_id);
+    const slaWindow = openTicketSlaWindow(
+      { ...preparedTicket, manual_resolved: current?.manual_resolved }, hoursByPriority, uploadedAt,
+    );
+    if (slaWindow?.basis === 'missing-modified-date') missingModifiedDates.push(ticket.case_id);
+
     if (!current) {
       newRows.push({ ticket: preparedTicket, status: 'new', changes: [] });
       continue;
@@ -191,6 +243,12 @@ export function buildTicketImportPreview({
     if (ticket.status_raw !== current.status_raw) changes.push('الحالة');
     if (ticket.slm_raw !== current.slm_raw) changes.push('SLM');
     if (!sameDate(ticket.resolved_at, current.resolved_at)) changes.push('تاريخ الحل');
+    if (!sameDate(modifiedAt, current.modified_at ?? null)) changes.push('تاريخ التعديل');
+    // Saving moves the upload time past the original deadline, which proves the SLA was renewed.
+    if (slaWindow && slaWindow.basis !== 'created' && ticket.slm_raw === current.slm_raw
+      && openTicketSlaWindow(current, hoursByPriority, current.last_uploaded_at)?.basis === 'created') {
+      changes.push('تجديد المهلة');
+    }
     if (ticket.priority_key !== current.priority_key) changes.push('الأولوية');
     if (ticket.layer2_key !== current.layer2_key || ticket.layer3_key !== current.layer3_key) changes.push('الطبقات');
     if (ticket.description !== current.description) changes.push('الوصف');
@@ -229,6 +287,8 @@ export function buildTicketImportPreview({
     fileIsOlder: Boolean(
       lastFileDate && latestDatabaseDate && Date.parse(lastFileDate) < Date.parse(latestDatabaseDate),
     ),
+    missingModifiedDates: [...new Set(missingModifiedDates)],
+    modifiedColumnMissing: parsed.modifiedColumnMissing ?? false,
   };
 }
 
@@ -242,6 +302,7 @@ export function buildTicketDatabaseStats({
   layerMappings: readonly TicketLayerMapping[];
 }): TicketDatabaseStats {
   const knownPriorities = new Set(priorities.map(({ key }) => key));
+  const hoursByPriority = resolveHoursByPriority(priorities);
   const knownLayers = new Set(layerMappings.map(({ kind, raw_key }) => `${kind}|${raw_key}`));
   const unknownPriorities = new Map<string, number>();
   const unknownStatuses = new Map<string, number>();
@@ -278,6 +339,9 @@ export function buildTicketDatabaseStats({
     lastUploadAt: uploadDates[uploadDates.length - 1] ?? null,
     oldestCreatedAt: createdDates[0] ?? null,
     newestCreatedAt: createdDates[createdDates.length - 1] ?? null,
+    missingModifiedDates: tickets
+      .filter((ticket) => openTicketSlaWindow(ticket, hoursByPriority, ticket.last_uploaded_at)?.basis === 'missing-modified-date')
+      .map(({ case_id }) => case_id),
     unknownPriorities: sortedCounts(unknownPriorities),
     unknownStatuses: sortedCounts(unknownStatuses),
     unknownLayers: [...unknownLayers.values()]

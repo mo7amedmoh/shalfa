@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTicketImportPreview } from './ticketImportPreview';
+import { buildTicketDatabaseStats, buildTicketImportPreview } from './ticketImportPreview';
 import { parseTicketRows } from './ticketImport';
 
 const row = (overrides: Record<string, unknown> = {}) => ({
@@ -128,5 +128,54 @@ describe('buildTicketImportPreview', () => {
     });
 
     expect(preview.unmatchedSchools).toEqual([]);
+  });
+
+  describe('renewed SLA', () => {
+    const priorities = [{ id: 'priority-high', key: 'مرتفع', resolve_hours: 4 }];
+    const stored = {
+      case_id: 'CASE-1', priority_key: 'مرتفع', status_raw: 'قيد التنفيذ', slm_raw: 'ضمن المهلة الزمنية',
+      created_at: '2026-10-26T08:09:15+03:00', resolved_at: null, modified_at: null as string | null, description: 'وصف البلاغ',
+      layer2_key: 'اعمال الصيانة', layer3_key: 'اعمال كهربائية', school_id: 'school-12', school_no_raw: '12',
+      last_uploaded_at: '2026-10-26T10:00:00+03:00',
+    };
+    const preview = (rows: Record<string, unknown>[], existingTickets = [stored], now = '2026-10-27T12:00:00+03:00') => (
+      buildTicketImportPreview({
+        parsed: parseTicketRows(rows), existingTickets, schools, priorities, layerMappings: [], now: new Date(now),
+      })
+    );
+
+    it('lists tickets that need the modification date', () => {
+      const result = preview([row(), row({ 'مُعرّف الحالة': 'CLOSED', 'الحالة': 'مغلق' }), row({ 'مُعرّف الحالة': 'BREACHED', 'حالة SLM': 'تم اختراقه' })]);
+      expect(result.missingModifiedDates).toEqual(['CASE-1']);
+      expect(result.modifiedColumnMissing).toBe(true);
+      expect(result.updatedRows[0].changes).toEqual(['تجديد المهلة']);
+      expect(preview([row()], [stored], '2026-10-26T11:00:00+03:00')).toMatchObject({ missingModifiedDates: [], updatedRows: [] });
+    });
+
+    it('accepts the modification date from the file', () => {
+      const result = preview([row({ 'تاريخ التعديل': '27/10/2026, 11:00:00 ص' })]);
+      expect(result.missingModifiedDates).toEqual([]);
+      expect(result.updatedRows[0]).toMatchObject({
+        ticket: { modified_at: '2026-10-27T11:00:00+03:00' }, changes: ['تاريخ التعديل', 'تجديد المهلة'],
+      });
+    });
+
+    it('keeps a stored modification date until its own SLA has ended', () => {
+      const existing = [{ ...stored, modified_at: '2026-10-27T11:00:00+03:00', last_uploaded_at: '2026-10-27T11:30:00+03:00' }];
+      expect(preview([row()], existing)).toMatchObject({
+        missingModifiedDates: [], unchangedRows: [{ ticket: { modified_at: '2026-10-27T11:00:00+03:00' } }],
+      });
+      expect(preview([row()], existing, '2026-10-28T12:00:00+03:00')).toMatchObject({
+        missingModifiedDates: ['CASE-1'], updatedRows: [{ ticket: { modified_at: null } }],
+      });
+    });
+
+    it('reports stored tickets that still need the date', () => {
+      const stats = buildTicketDatabaseStats({
+        tickets: [stored, { ...stored, case_id: 'LATE', last_uploaded_at: '2026-10-27T12:00:00+03:00' }],
+        priorities, layerMappings: [],
+      });
+      expect(stats.missingModifiedDates).toEqual(['LATE']);
+    });
   });
 });

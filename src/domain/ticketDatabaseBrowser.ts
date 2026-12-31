@@ -10,6 +10,7 @@ import {
 import { resolveTicketResponsible } from './ticketResponsibility';
 import {
   calculateOpenTicketSla,
+  MISSING_MODIFIED_DATE_STATUS,
   type TicketCategorySlaSetting,
   type TicketPrioritySlaSetting,
 } from './ticketSla';
@@ -17,6 +18,7 @@ import {
 export const TICKET_BROWSER_COLUMNS = [
   'معرّف البلاغ',
   'تاريخ الإنشاء',
+  'تاريخ التعديل',
   'تاريخ الحل',
   'مدة الحل (ساعة)',
   'الحالة',
@@ -136,7 +138,7 @@ export function moveTicketBrowserColumn<T extends string>(
 }
 
 export type TicketBrowserStatus = 'open' | 'closed' | 'cancelled' | 'manual';
-export type TicketBrowserCompliance = 'breached' | 'warning' | 'within' | 'excluded' | 'unknown';
+export type TicketBrowserCompliance = 'breached' | 'warning' | 'within' | 'excluded' | 'unknown' | 'missing-modified-date';
 
 export const TICKET_BROWSER_STATUS_LABELS: Record<TicketBrowserStatus, string> = {
   open: 'مفتوح',
@@ -151,6 +153,7 @@ export const TICKET_BROWSER_COMPLIANCE_LABELS: Record<TicketBrowserCompliance, s
   within: 'ملتزم',
   excluded: 'مستبعد',
   unknown: 'مهلة غير معرفة',
+  'missing-modified-date': MISSING_MODIFIED_DATE_STATUS,
 };
 
 export interface StoredTicketInput {
@@ -162,6 +165,8 @@ export interface StoredTicketInput {
   slm_raw: string;
   created_at: string;
   resolved_at: string | null;
+  modified_at?: string | null;
+  last_uploaded_at?: string;
   description: string;
   layer2_raw: string | null;
   layer2_key: string | null;
@@ -256,6 +261,9 @@ export function buildTicketBrowserRows(
         school_id: ticket.school_id,
         created_at: ticket.created_at,
         manual_resolved: ticket.manual_resolved,
+        slm_raw: ticket.slm_raw,
+        modified_at: ticket.modified_at,
+        last_uploaded_at: ticket.last_uploaded_at,
       })),
     references.priorities,
     references.categories,
@@ -287,7 +295,7 @@ export function buildTicketBrowserRows(
       compliance = normalizeTicketText(ticket.slm_raw) === BREACHED_SLM ? 'breached' : 'within';
     } else {
       const sla = openSla.get(ticket.id);
-      compliance = sla === 'مخترق' ? 'breached' : sla === 'تحذير' ? 'warning' : sla ? 'within' : 'unknown';
+      compliance = sla === MISSING_MODIFIED_DATE_STATUS ? 'missing-modified-date' : sla === 'مخترق' ? 'breached' : sla === 'تحذير' ? 'warning' : sla ? 'within' : 'unknown';
     }
 
     const createdAt = Date.parse(ticket.created_at);
@@ -387,6 +395,7 @@ export function ticketBrowserCellText(
   switch (column) {
     case 'معرّف البلاغ': return row.ticket.case_id;
     case 'تاريخ الإنشاء': return format.dateTime(row.ticket.created_at);
+    case 'تاريخ التعديل': return row.ticket.modified_at ? format.dateTime(row.ticket.modified_at) : '';
     case 'تاريخ الحل': return row.ticket.resolved_at ? format.dateTime(row.ticket.resolved_at) : '';
     case 'مدة الحل (ساعة)': return row.resolutionHours === null ? '' : format.number(row.resolutionHours);
     case 'الحالة': return TICKET_BROWSER_STATUS_LABELS[row.status];

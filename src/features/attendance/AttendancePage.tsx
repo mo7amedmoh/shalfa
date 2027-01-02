@@ -315,7 +315,7 @@ export function AttendancePage() {
       return count;
     },
     onSuccess: async (count, targetMonth) => {
-      setMessage(`تم إنشاء كشف الشهر وإضافة ${formatNumber(count ?? 0)} عاملاً.`);
+      setMessage(`تم إنشاء كشف ${monthLabel(targetMonth, formatNumber)} وإضافة ${formatNumber(count ?? 0)} عاملاً.`);
       await queryClient.invalidateQueries({ queryKey: ['attendance-roster', targetMonth] });
     },
     onError: (error: Error) => setMessage(`تعذر إنشاء كشف التحضير: ${friendlyDatabaseError(error)}`),
@@ -338,7 +338,7 @@ export function AttendancePage() {
       setImportDataRows([]);
       setImportColumns({ school: '', worker: '', identity: '' });
       setImportError('');
-      setMessage(`تم استبدال قائمة الشهر وإضافة ${formatNumber(count ?? 0)} عاملاً مع الاحتفاظ بتحضير العمال المطابقين بالهوية.`);
+      setMessage(`تم استبدال قائمة ${monthLabel(targetMonth, formatNumber)} وإضافة ${formatNumber(count ?? 0)} عاملاً مع الاحتفاظ بتحضير العمال المطابقين بالهوية.`);
       await queryClient.invalidateQueries({ queryKey: ['attendance-roster', targetMonth] });
     },
     onError: (error: Error) => setImportError(`تعذر استيراد قائمة العمال: ${friendlyDatabaseError(error)}`),
@@ -764,7 +764,10 @@ export function AttendancePage() {
               <select
                 aria-label="اختر شهر التحضير"
                 value={month}
-                onChange={(event) => setMonth(event.target.value)}
+                onChange={(event) => {
+                  setMonth(event.target.value);
+                  setMessage('');
+                }}
                 className="min-w-52 rounded-lg border border-slate-300 bg-white py-2 ps-10 pe-3"
               >
                 {getMonthOptions(today).map((option) => (

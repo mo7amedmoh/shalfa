@@ -381,12 +381,10 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
         fullName: z.string().trim().min(2, 'أدخل اسم العامل.').max(120),
         residenceNo: z.string().trim().min(1, 'أدخل رقم الإقامة.').max(30),
       }).parse({ fullName, residenceNo });
-      const { error } = await supabase.rpc('resolve_import_cleaner', {
+      const { error } = await supabase.rpc('add_cleaner_to_school', {
         p_school_id: schoolId,
         p_full_name: input.fullName,
-        p_employee_no: null,
         p_residence_no: input.residenceNo,
-        p_labour_source: 'ajeer',
       });
       if (error) throw error;
     },

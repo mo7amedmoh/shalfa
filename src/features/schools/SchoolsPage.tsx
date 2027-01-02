@@ -27,7 +27,7 @@ import { SchoolSizeCorrectionBadge } from './SchoolSizeCorrectionBadge';
 import { SchoolSupervisorDisplay } from './SchoolSupervisorDisplay';
 import { selectSchoolOnMap } from './schoolMapView';
 import type { SchoolRecord } from './schoolTypes';
-import { isSchoolSupervisorSourceHeader, schoolSupervisorSheetName } from '../../domain/imports';
+import { placeSchoolSupervisorColumns, schoolSupervisorSheetName } from '../../domain/imports';
 import { isSupervisorEligibleEmployee } from '../../domain/workforce';
 import { loadCurrentSchoolSupervisors, loadSheetSupervisorFallback } from '../../lib/schoolSupervisors';
 import { hasSizeClassDifference, normalizeSchoolSize, SCHOOL_SIZE_CODES, SCHOOL_SIZE_LABELS, SCHOOL_SIZES, type SchoolSize } from '../../domain/staffing';
@@ -341,6 +341,7 @@ export function SchoolsPage({ profile }: { profile: UserProfile | null }) {
   const canManageSchools = usePermission('schools.edit');
   const canExportCsv = usePermission('schools.export_csv');
   const visible = new Set(visibleColumns);
+  const tableColumns = placeSchoolSupervisorColumns(columns, (index) => visible.has(index));
   const handleMapMarkerSelect = useCallback((schoolId: string) => {
     setSelectedSchoolId(schoolId);
     setMapSelectionId(schoolId);
@@ -605,15 +606,23 @@ export function SchoolsPage({ profile }: { profile: UserProfile | null }) {
       ) : (
         <section className="schools-table-scroll">
           <table dir="rtl" className="schools-source-table">
-            <thead><tr>{columns.filter(({ index, header }) => visible.has(index)
-              && !isSchoolSupervisorSourceHeader(header)).map(({ index, header }) => (
-              <th key={index} style={styleForColumn(index, header, true)}>{header}</th>
-            ))}<th>مشرف الصيانة</th><th>مشرف النظافة</th>{canManageSchools && <th className="school-actions-cell">إجراءات</th>}</tr></thead>
+            <thead><tr>{tableColumns.map(({ index, header, supervisorService }) => (
+              <th key={index} style={styleForColumn(index, header, true)}>
+                {supervisorService ? supervisorService === 'cleaning' ? 'مشرف النظافة' : 'مشرف الصيانة' : header}
+              </th>
+            ))}{canManageSchools && <th className="school-actions-cell">إجراءات</th>}</tr></thead>
             <tbody>{filtered.map((school, rowIndex) => (
               <tr key={school.id} className={school.missing_from_sheet_at ? 'school-row-missing' : ''}>
-                {columns.filter(({ index, header }) => visible.has(index)
-                  && !isSchoolSupervisorSourceHeader(header)).map(({ index, header }) => (
-                  header === 'المبني' ? (() => {
+                {tableColumns.map(({ index, header, supervisorService }) => (
+                  supervisorService ? (
+                    <td key={index} style={styleForColumn(index, header, false)}><SchoolSupervisorDisplay
+                      employeeId={school.currentSupervisors?.[`${supervisorService}_supervisor_id`] ?? null}
+                      employeeName={school.currentSupervisors?.[`${supervisorService}_supervisor_name`] ?? null}
+                      sheetName={supervisorSheetFallbackName(school, supervisorService)}
+                      excludedSupervisorIds={school.excludedSupervisorIds}
+                      excludedSupervisorNames={school.excludedSupervisorNames}
+                    /></td>
+                  ) : header === 'المبني' ? (() => {
                     const buildingNumber = cellValue(school, 'م');
                     const buildingName = resolvedBuildingNames.get(school.id) ?? '';
                     const previous = filtered[rowIndex - 1];
@@ -656,20 +665,6 @@ export function SchoolsPage({ profile }: { profile: UserProfile | null }) {
                     </td>
                   )
                 ))}
-                <td><SchoolSupervisorDisplay
-                  employeeId={school.currentSupervisors?.maintenance_supervisor_id ?? null}
-                  employeeName={school.currentSupervisors?.maintenance_supervisor_name ?? null}
-                  sheetName={supervisorSheetFallbackName(school, 'maintenance')}
-                  excludedSupervisorIds={school.excludedSupervisorIds}
-                  excludedSupervisorNames={school.excludedSupervisorNames}
-                /></td>
-                <td><SchoolSupervisorDisplay
-                  employeeId={school.currentSupervisors?.cleaning_supervisor_id ?? null}
-                  employeeName={school.currentSupervisors?.cleaning_supervisor_name ?? null}
-                  sheetName={supervisorSheetFallbackName(school, 'cleaning')}
-                  excludedSupervisorIds={school.excludedSupervisorIds}
-                  excludedSupervisorNames={school.excludedSupervisorNames}
-                /></td>
                 {canManageSchools && (
                   <td className="school-actions-cell">
                     <button type="button" onClick={() => openEdit(school)} aria-label={`تعديل ${school.school_name}`} title="تعديل" className="school-action-button school-action-edit"><Pencil size={15} /></button>

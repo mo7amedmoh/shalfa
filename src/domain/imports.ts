@@ -54,6 +54,38 @@ export function isSchoolSupervisorSourceHeader(header: string): boolean {
     && /(نظافة|نظافه)/.test(normalized);
 }
 
+export type SchoolSupervisorService = 'maintenance' | 'cleaning';
+
+export function schoolSupervisorHeaderService(header: string): SchoolSupervisorService | null {
+  if (!isSchoolSupervisorSourceHeader(header)) return null;
+  return /(نظافة|نظافه)/.test(normalizeImportName(header)) ? 'cleaning' : 'maintenance';
+}
+
+/**
+ * Keeps the sheet order and marks the supervisor columns, one per service.
+ * A service whose column is absent from the sheet is added at the end.
+ */
+export function placeSchoolSupervisorColumns<T extends { index: number; header: string }>(
+  columns: readonly T[],
+  isVisible: (index: number) => boolean,
+): Array<{ index: number; header: string; supervisorService: SchoolSupervisorService | null }> {
+  const placed = new Set<SchoolSupervisorService>();
+  const result = columns.flatMap(({ index, header }) => {
+    const supervisorService = schoolSupervisorHeaderService(header);
+    if (supervisorService) {
+      if (placed.has(supervisorService)) return [];
+      placed.add(supervisorService);
+    }
+    return isVisible(index) ? [{ index, header, supervisorService }] : [];
+  });
+  const missing = (['maintenance', 'cleaning'] as const).filter((service) => !placed.has(service));
+  return [...result, ...missing.map((service, position) => ({
+    index: -1 - position,
+    header: service === 'cleaning' ? 'مشرف النظافة' : 'مشرف الصيانة',
+    supervisorService: service,
+  }))];
+}
+
 export function schoolSupervisorSheetName(
   sourceFields: Record<string, unknown>,
   planType: string,

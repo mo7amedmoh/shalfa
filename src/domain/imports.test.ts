@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   autoDetectImportColumns,
   isSchoolSupervisorSourceHeader,
+  placeSchoolSupervisorColumns,
   matchImportEmployees,
   normalizeImportName,
   normalizeMinistryNumber,
@@ -50,6 +51,16 @@ describe('import value normalization', () => {
     expect(resolvePlanPerson('اسم غير مسجل', employees, aliases)).toMatchObject({ employee: null, name: 'اسم غير مسجل', source: 'free_text' });
     expect(resolvePlanPerson('', employees, [], 'هاني عراقي').source).toBe('employee');
     expect(resolvePlanPerson('', [], [], 'اسم من قاعدة المباني').source).toBe('school');
+  });
+
+  it('keeps the supervisor columns in their sheet position', () => {
+    const columns = ['اسم مهندس المقاول', 'اسم المشرف (صيانة)', 'رقم الاتصال', 'اسم المشرف (نظافة)', 'البواب', 'اسم مشرف المرافق']
+      .map((header, index) => ({ header, index }));
+    expect(placeSchoolSupervisorColumns(columns, () => true).map(({ index, supervisorService }) => [index, supervisorService]))
+      .toEqual([[0, null], [1, 'maintenance'], [2, null], [3, 'cleaning'], [4, null], [5, null]]);
+    expect(placeSchoolSupervisorColumns(columns, (index) => index !== 1).map(({ index }) => index)).toEqual([0, 2, 3, 4, 5]);
+    expect(placeSchoolSupervisorColumns(columns.slice(4), () => true).map(({ supervisorService }) => supervisorService))
+      .toEqual([null, null, 'maintenance', 'cleaning']);
   });
 
   it('uses only name columns from the school source fields', () => {

@@ -1,3 +1,4 @@
+import { facilitiesPersonHeaders } from './schoolContacts';
 export function normalizeMinistryNumber(value: unknown): string {
   if (typeof value !== 'string' && typeof value !== 'number') return '';
   return String(value)
@@ -134,7 +135,7 @@ export function schoolPersonDefault(
     if (!useSheetFallback) return '';
   }
   const names = kind === 'engineer'
-    ? ['اسم مهندس المرافق', 'اسم مهندس المقاول']
+    ? [...facilitiesPersonHeaders, 'اسم مهندس المقاول']
     : [];
   if (kind === 'supervisor') {
     return schoolSupervisorSheetName(school.source_fields, planType);

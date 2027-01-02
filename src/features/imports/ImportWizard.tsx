@@ -105,7 +105,7 @@ function fieldsFor(target: ImportTarget): Field[] {
     return [
       { key: 'ministry', label: 'الرقم الوزاري', aliases: ['الرقم الوزاري'], required: true },
       { key: 'buildingType', label: 'تصنيف الوحدة', aliases: ['تصنيف الوحدة', 'نوع المبنى'], required: true },
-      { key: 'engineer', label: 'مهندس المرافق مقاول الباطن', aliases: ['مهندس المرافق مقاول الباطن', 'اسم مهندس المرافق'], required: true },
+      { key: 'engineer', label: 'مهندس المرافق مقاول الباطن', aliases: ['مهندس المرافق مقاول الباطن', 'اسم مشرف المرافق', 'اسم مهندس المرافق'], required: true },
       { key: 'plannedDate', label: service.date, aliases: [service.date], required: true },
       { key: 'assignment', label: service.assignment, aliases: [service.assignment], required: true },
       ...(target.planType === 'maintenance' ? [
@@ -120,7 +120,7 @@ function fieldsFor(target: ImportTarget): Field[] {
       { key: 'ministry', label: 'الرقم الوزاري', aliases: ['الرقم الوزاري'], required: true },
       ...(special.date ? [{ key: 'buildingType', label: 'تصنيف الوحدة', aliases: ['تصنيف الوحدة', 'نوع المبنى'] }] : []),
       { key: 'plannedDate', label: special.date ?? 'التاريخ المخطط', aliases: [special.date ?? 'التاريخ المخطط', 'التاريخ', 'تاريخ التنفيذ'], required: true },
-      { key: 'engineer', label: 'اسم المهندس', aliases: ['اسم المهندس', 'اسم مهندس المرافق'] },
+      { key: 'engineer', label: 'اسم المهندس', aliases: ['اسم المهندس', 'اسم مشرف المرافق', 'اسم مهندس المرافق'] },
       { key: 'supervisor', label: 'اسم المشرف', aliases: ['اسم المشرف', 'مشرف الخطة'] },
       ...(special.notes ? [{ key: 'notes', label: special.notes, aliases: [special.notes] }] : [{ key: 'notes', label: 'ملاحظات', aliases: ['ملاحظات'] }]),
     ];

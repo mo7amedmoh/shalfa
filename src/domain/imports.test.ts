@@ -55,6 +55,9 @@ describe('import value normalization', () => {
   it('uses only name columns from the school source fields', () => {
     const school = { source_fields: { 'اسم مهندس المرافق': 'مهندس المدرسة', 'رقم الاتصال': '0500000000', 'اسم المشرف (صيانة)': 'مشرف المدرسة' } };
     expect(schoolPersonDefault(school, 'engineer', 'maintenance')).toBe('مهندس المدرسة');
+    expect(schoolPersonDefault({
+      source_fields: { 'اسم مشرف المرافق': 'مشرف المرافق', 'اسم مهندس المقاول': 'مهندس المقاول' },
+    }, 'engineer', 'maintenance')).toBe('مشرف المرافق');
     expect(schoolPersonDefault(school, 'supervisor', 'maintenance')).toBe('مشرف المدرسة');
     expect(schoolPersonDefault(school, 'supervisor', 'maintenance', {
       maintenance_supervisor_id: 'assigned-id',

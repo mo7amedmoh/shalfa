@@ -1,7 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { duplicateMinistryRows, isRiyadhCoordinate, schoolsWithMapCoordinates, toSlimMapSchool } from './schoolMap';
+import {
+  duplicateMinistryRows,
+  googleMapsUrl,
+  isRiyadhCoordinate,
+  mergeCoordinateColumns,
+  schoolsWithMapCoordinates,
+  toSlimMapSchool,
+} from './schoolMap';
 
 describe('school map data', () => {
+  it('merges the two coordinate columns and keeps the source index of the others', () => {
+    const columns = ['الزون', 'الشرقيات', 'الشماليات', 'البواب'].map((header, index) => ({ header, index }));
+    expect(mergeCoordinateColumns(columns)).toEqual([
+      { header: 'الزون', index: 0 },
+      { header: 'الموقع', index: 1 },
+      { header: 'البواب', index: 3 },
+    ]);
+    const withoutLatitude = columns.filter(({ header }) => header !== 'الشماليات');
+    expect(mergeCoordinateColumns(withoutLatitude)).toEqual(withoutLatitude);
+  });
+
+  it('links to Google Maps with latitude first, only for valid coordinates', () => {
+    expect(googleMapsUrl(24.7, 46.6)).toBe('https://www.google.com/maps/search/?api=1&query=24.7,46.6');
+    expect(googleMapsUrl(null, 46.6)).toBeNull();
+    expect(googleMapsUrl(46.6, 24.7)).toBeNull();
+  });
+
   it('projects only the fields needed by the map', () => {
     expect(toSlimMapSchool({
       id: 'one',

@@ -1,6 +1,8 @@
 import type { SchoolRecord } from './schoolTypes';
 import { SCHOOL_SIZE_LABELS } from '../../domain/staffing';
 import { schoolSupervisorSheetName } from '../../domain/imports';
+import { mergeCoordinateColumns, SCHOOL_LOCATION_HEADER } from '../../domain/schoolMap';
+import { SchoolLocationLink } from './SchoolLocationLink';
 import { SchoolSupervisorDisplay } from './SchoolSupervisorDisplay';
 
 function display(value: unknown): string {
@@ -20,10 +22,10 @@ export function SchoolDetails({ school }: { school: SchoolRecord }) {
   return (
     <div className="grid gap-3 text-xs text-slate-700">
       <dl className="grid gap-1">
-        {school.source_columns.map(({ header, value }, index) => (
+        {mergeCoordinateColumns(school.source_columns).map(({ header, value }, index) => (
           <div key={`${index}:${header}`}>
             <dt className="inline font-bold">{header}: </dt>
-            <dd className="inline">{display(value)}</dd>
+            <dd className="inline">{header === SCHOOL_LOCATION_HEADER ? <SchoolLocationLink school={school} /> : display(value)}</dd>
           </div>
         ))}
       </dl>

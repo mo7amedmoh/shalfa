@@ -6,7 +6,14 @@ import { Download, List, Map as MapIcon, Pencil, Search, SlidersHorizontal } fro
 import { z } from 'zod';
 import { useDisplayFormat } from '../../app/useDisplayFormat';
 import { usePermission } from '../../app/permissionContext';
-import { duplicateMinistryRows, schoolsWithMapCoordinates, toSlimMapSchool } from '../../domain/schoolMap';
+import {
+  duplicateMinistryRows,
+  googleMapsUrl,
+  mergeCoordinateColumns,
+  SCHOOL_LOCATION_HEADER,
+  schoolsWithMapCoordinates,
+  toSlimMapSchool,
+} from '../../domain/schoolMap';
 import { resolveSchoolBuildingNames } from '../../domain/schoolBuildings';
 import type { UserProfile } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
@@ -14,6 +21,7 @@ import { APP_SCHEMA_SELECT } from '../../lib/schemaColumns';
 import { loadSchoolSizeCorrections } from '../../lib/schoolSizeCorrections';
 import { DuplicateSchoolWarning } from './SchoolSyncWarnings';
 import { SchoolDetails } from './SchoolDetails';
+import { SchoolLocationLink } from './SchoolLocationLink';
 import { SchoolMapMarkers } from './SchoolMapMarkers';
 import { SchoolSizeCorrectionBadge } from './SchoolSizeCorrectionBadge';
 import { SchoolSupervisorDisplay } from './SchoolSupervisorDisplay';
@@ -253,7 +261,9 @@ export function SchoolsPage({ profile }: { profile: UserProfile | null }) {
     enabled: Boolean(supabase && profile),
     staleTime: 5 * 60 * 1000,
   });
-  const columns = useMemo(() => schools[0]?.source_columns.map(({ header }, index) => ({ index, header })) ?? [], [schools]);
+  const columns = useMemo(() => mergeCoordinateColumns(
+    schools[0]?.source_columns.map(({ header }, index) => ({ index, header })) ?? [],
+  ), [schools]);
   const buildingNames = useMemo(() => resolveSchoolBuildingNames(schools), [schools]);
   const resolvedBuildingNames = useMemo(
     () => new Map(schools.map((school, index) => [school.id, buildingNames[index] ?? ''])),
@@ -261,7 +271,7 @@ export function SchoolsPage({ profile }: { profile: UserProfile | null }) {
   );
   useEffect(() => {
     setVisibleColumns((current) => current.length
-      ? current.filter((index) => index < columns.length)
+      ? current.filter((index) => columns.some((column) => column.index === index))
       : columns.filter(({ header }) => header !== 'العنوان').map(({ index }) => index));
   }, [columns]);
   useEffect(() => {
@@ -345,7 +355,7 @@ export function SchoolsPage({ profile }: { profile: UserProfile | null }) {
       return { width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` };
     }
     const offset = pinned.filter((other) => other < index)
-      .reduce((sum, other) => sum + columnWidth(columns[other].header), 0);
+      .reduce((sum, other) => sum + columnWidth(columns.find((column) => column.index === other)?.header ?? ''), 0);
     return {
       position: 'sticky' as const,
       insetInlineStart: `${offset}px`,
@@ -388,7 +398,9 @@ export function SchoolsPage({ profile }: { profile: UserProfile | null }) {
       ...filtered.map((school) => selected.map(({ index, header }) => csvCell(
         header === 'المبني'
           ? resolvedBuildingNames.get(school.id) ?? ''
-          : displayValue(school.source_columns[index]?.value),
+          : header === SCHOOL_LOCATION_HEADER
+            ? googleMapsUrl(school.latitude, school.longitude) ?? ''
+            : displayValue(school.source_columns[index]?.value),
       )).join(',')),
     ].join('\r\n');
     const url = URL.createObjectURL(new Blob([`\uFEFF${content}`], { type: 'text/csv;charset=utf-8' }));
@@ -625,7 +637,9 @@ export function SchoolsPage({ profile }: { profile: UserProfile | null }) {
                         {buildingName || displayValue(school.source_columns[index]?.value)}
                       </td>
                     );
-                  })() : (
+                  })() : header === SCHOOL_LOCATION_HEADER ? (
+                    <td key={index} style={styleForColumn(index, header, false)}><SchoolLocationLink school={school} /></td>
+                  ) : (
                     <td key={index} style={styleForColumn(index, header, false)} title={header === 'حجم المدرسة' && displayedSchoolSizeFor(school)
                       ? SCHOOL_SIZE_LABELS[displayedSchoolSizeFor(school)!]
                       : formatPhoneValue(school.source_columns[index]?.value, header)}>

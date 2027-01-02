@@ -47,6 +47,27 @@ export function isRiyadhCoordinate(latitude: number | null, longitude: number | 
     && longitude >= 46 && longitude <= 47.5;
 }
 
+export const SCHOOL_LOCATION_HEADER = 'الموقع';
+const coordinateHeaders = ['الشرقيات', 'الشماليات'];
+
+/** Shows the two coordinate columns as one location column, in the place of the first of them. */
+export function mergeCoordinateColumns<T extends { header: string }>(columns: readonly T[]): T[] {
+  const positions = coordinateHeaders.map((header) =>
+    columns.findIndex((column) => column.header.trim() === header));
+  if (positions.includes(-1)) return [...columns];
+  const first = Math.min(...positions);
+  const second = Math.max(...positions);
+  return columns.flatMap((column, index) => {
+    if (index === second) return [];
+    return [index === first ? { ...column, header: SCHOOL_LOCATION_HEADER } : column];
+  });
+}
+
+export function googleMapsUrl(latitude: number | null, longitude: number | null): string | null {
+  if (!isRiyadhCoordinate(latitude, longitude)) return null;
+  return `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
+}
+
 export function schoolsWithMapCoordinates<T extends MappableSchool>(schools: readonly T[]): T[] {
   return schools.filter((school) => isRiyadhCoordinate(school.latitude, school.longitude));
 }

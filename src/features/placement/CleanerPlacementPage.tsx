@@ -377,10 +377,14 @@ export function CleanerPlacementPage({ profile }: { profile: UserProfile | null 
   const persistAssignment = useMutation({
     mutationFn: async ({ schoolId, fullName, residenceNo }: { schoolId: string; fullName: string; residenceNo: string }) => {
       if (!supabase || !canManage) throw new Error('لا تملك صلاحية تعديل التسكين.');
-      const input = z.object({
-        fullName: z.string().trim().min(2, 'أدخل اسم العامل.').max(120),
-        residenceNo: z.string().trim().min(1, 'أدخل رقم الإقامة.').max(30),
-      }).parse({ fullName, residenceNo });
+      const parsed = z.object({
+        fullName: z.string().trim().min(2, 'أدخل اسم العامل.').max(120)
+          .regex(/\p{L}/u, 'اسم العامل يجب أن يحتوي على حروف. تأكد من عدم تبديل الاسم ورقم الإقامة.'),
+        residenceNo: z.string().trim().min(1, 'أدخل رقم الإقامة.').max(30)
+          .regex(/\p{Nd}/u, 'رقم الإقامة يجب أن يحتوي على أرقام. تأكد من عدم تبديل الاسم ورقم الإقامة.'),
+      }).safeParse({ fullName, residenceNo });
+      if (!parsed.success) throw new Error(parsed.error.issues.map((issue) => issue.message).join(' '));
+      const input = parsed.data;
       const { error } = await supabase.rpc('add_cleaner_to_school', {
         p_school_id: schoolId,
         p_full_name: input.fullName,
